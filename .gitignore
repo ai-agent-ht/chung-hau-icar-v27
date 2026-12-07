@@ -1,0 +1,6 @@
+node_modules/
+.cf/
+.wrangler/
+.dev.vars*
+.DS_Store
+Thumbs.db
