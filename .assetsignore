@@ -3,4 +3,5 @@ cloudflare.config.ts
 README.md
 .git
 .gitignore
+.cloudflare
 node_modules

@@ -1,11 +1,8 @@
-import { defineConfig } from "cf/config";
-
-export default defineConfig({
+export default {
   worker: {
     name: "chung-hau-icar-v27",
     compatibilityDate: "2026-12-07",
     assets: {
-      directory: "./",
       notFoundHandling: "single-page-application",
     },
     observability: {
@@ -15,4 +12,5 @@ export default defineConfig({
       },
     },
   },
-});
+};
+
