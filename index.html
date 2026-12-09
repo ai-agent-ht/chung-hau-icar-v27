@@ -3,25 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>iCAR V27 Off-Road Edition — Chung Hau St, Ho Man Tin Racing (HK Street View)</title>
+  <title>GTA: Ho Man Tin — iCAR V27 Off-Road Edition (Chung Hau St Street View)</title>
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
+        "3d-tiles-renderer": "https://esm.sh/3d-tiles-renderer@0.4.9?external=three",
+        "3d-tiles-renderer/core/plugins": "https://esm.sh/3d-tiles-renderer@0.4.9/core/plugins?external=three",
+        "3d-tiles-renderer/three/plugins": "https://esm.sh/3d-tiles-renderer@0.4.9/three/plugins?external=three"
       }
     }
   </script>
   <style>
     :root {
-      --glass: rgba(10, 14, 24, 0.80);
-      --glass-strong: rgba(8, 12, 20, 0.92);
-      --border: rgba(148, 163, 184, 0.24);
-      --accent: #22c55e;
-      --cyan: #38bdf8;
-      --amber: #f59e0b;
-      --danger: #ef4444;
-      --text: #f8fafc;
-      --muted: #94a3b8;
+      --gta-green: #4ade80;
+      --gta-blue: #38bdf8;
+      --gta-amber: #fbbf24;
+      --gta-pink: #ff2a85;
+      --gta-red: #ef4444;
+      --hud-bg: rgba(8, 10, 16, 0.78);
+      --hud-border: rgba(255, 255, 255, 0.14);
     }
 
     * {
@@ -36,12 +38,11 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #060911;
-      color: var(--text);
-      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang HK", "Microsoft JhengHei", sans-serif;
+      background: #05070c;
+      color: #f8fafc;
+      font-family: "Impact", "Arial Narrow", "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif;
     }
 
-    /* Main Layout Grid supports PIP, 50/50 Split-Screen, and Full-Screen Street View AR Backdrop */
     #stage {
       position: relative;
       width: 100vw;
@@ -61,46 +62,99 @@
       display: block;
       width: 100%;
       height: 100%;
-      cursor: grab;
-    }
-    #game-canvas:active {
-      cursor: grabbing;
+      cursor: crosshair;
     }
 
-    /* === GOOGLE MAPS STREET VIEW LIVE PANEL === */
+    /* Subtle Next-Gen Console Vignette */
+    #cinematic-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 62%, rgba(0,0,0,0.46) 100%);
+      z-index: 4;
+    }
+
+    /* === TOP-RIGHT GTA CASH / WEAPON CLUSTER + GOOGLE STREET VIEW DOCK === */
+    #gta-top-right-money {
+      position: fixed;
+      top: 14px;
+      right: 16px;
+      z-index: 12;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95), 0 0 2px #000;
+      pointer-events: none;
+    }
+
+    #hud-cash {
+      font-family: "Impact", "Arial Black", sans-serif;
+      font-size: 32px;
+      letter-spacing: 1px;
+      color: #4ade80;
+      line-height: 1;
+    }
+
+    .gta-sub-cash {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: "Segoe UI", sans-serif;
+      font-size: 13px;
+      font-weight: 900;
+    }
+
+    #gta-weapon-badge {
+      margin-top: 2px;
+      padding: 4px 11px;
+      border-radius: 6px;
+      background: rgba(8, 11, 18, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      font-family: "Segoe UI", sans-serif;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #f8fafc;
+    }
+    body[data-player-mode="onfoot"] #gta-weapon-badge {
+      border-color: #ef4444;
+      color: #fecaca;
+      background: rgba(69, 10, 10, 0.86);
+    }
+
+    /* Live Google Street View Panel */
     #sv-panel {
       position: absolute;
-      top: 14px;
-      right: 14px;
-      width: 370px;
-      height: 238px;
-      border-radius: 14px;
+      top: 106px;
+      right: 16px;
+      width: 296px;
+      height: 178px;
+      border-radius: 10px;
       overflow: hidden;
-      background: #0b111e;
-      border: 1.5px solid rgba(56, 189, 248, 0.45);
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+      background: #080c14;
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
       z-index: 6;
-      transition: width 0.25s ease, height 0.25s ease, top 0.25s ease, right 0.25s ease, border-radius 0.25s ease;
+      transition: all 0.24s ease;
     }
 
-    /* 50/50 Split-Screen Mode */
     body[data-sv-mode="split"] #viewport-3d {
-      width: 52%;
-      flex: 0 0 52%;
+      width: 54%;
+      flex: 0 0 54%;
     }
     body[data-sv-mode="split"] #sv-panel {
       position: relative;
       top: 0;
       right: 0;
-      width: 48%;
-      flex: 0 0 48%;
+      width: 46%;
+      flex: 0 0 46%;
       height: 100vh;
       border-radius: 0;
       border: none;
-      border-left: 2px solid rgba(56, 189, 248, 0.5);
+      border-left: 2px solid rgba(56, 189, 248, 0.45);
     }
 
-    /* Full-Screen Street View AR Windshield Backdrop Mode (behind transparent 3D iCAR V27!) */
     body[data-sv-mode="ar_backdrop"] #sv-panel {
       position: absolute;
       inset: 0;
@@ -124,481 +178,303 @@
       position: relative;
       width: 100%;
       height: 100%;
-      background: #0b111e;
+      background: #080c14;
     }
-
     .sv-iframe, #sv-js-pano {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       border: 0;
-      transition: opacity 0.48s ease;
+      transition: opacity 0.45s ease;
     }
-
     #sv-frame-a { opacity: 1; z-index: 2; }
     #sv-frame-b { opacity: 0; z-index: 1; }
     #sv-js-pano { display: none; z-index: 3; }
 
     .sv-header {
       position: absolute;
-      top: 8px;
-      left: 8px;
-      right: 8px;
+      top: 6px;
+      left: 6px;
+      right: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      background: rgba(8, 13, 24, 0.84);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(6, 10, 18, 0.82);
       z-index: 10;
+      font-family: "Segoe UI", sans-serif;
       pointer-events: auto;
     }
-
     .sv-live-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: #22c55e;
-      box-shadow: 0 0 8px #22c55e;
+      box-shadow: 0 0 7px #22c55e;
       display: inline-block;
-      margin-right: 6px;
+      margin-right: 5px;
     }
-
     #sv-status-text {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
       color: #e2e8f0;
     }
-
     .sv-footer {
       position: absolute;
-      bottom: 8px;
-      left: 8px;
-      right: 8px;
+      bottom: 6px;
+      left: 6px;
+      right: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 5px 10px;
-      border-radius: 8px;
-      background: rgba(8, 13, 24, 0.84);
-      backdrop-filter: blur(8px);
-      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(6, 10, 18, 0.82);
+      font-family: "Segoe UI", sans-serif;
+      font-size: 10px;
       color: #cbd5e1;
       z-index: 10;
       pointer-events: auto;
     }
-
     .sv-link {
-      color: var(--cyan);
+      color: var(--gta-blue);
       text-decoration: none;
       font-weight: 700;
-      font-size: 11px;
-    }
-    .sv-link:hover {
-      text-decoration: underline;
     }
 
-    /* === TOP LEFT TITLE, RACE BAR & TOOLBAR === */
+    /* === TOP-LEFT MINIMALIST GTA MISSION PILL & COLLAPSIBLE DRAWER === */
     #hud-top-left {
       position: fixed;
       top: 14px;
-      left: 14px;
-      z-index: 10;
+      left: 16px;
+      z-index: 12;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      max-width: min(560px, calc(100vw - 410px));
+      gap: 7px;
+      font-family: "Segoe UI", sans-serif;
     }
 
-    .brand-card {
-      background: var(--glass);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .brand-row {
+    .gta-mission-bar {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
+      background: var(--hud-bg);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--hud-border);
+      border-left: 3.5px solid var(--gta-pink);
+      border-radius: 8px;
+      padding: 7px 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.55);
     }
 
-    .vehicle-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
+    #hud-lap {
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.6px;
+      color: #f9a8d4;
+    }
+    #hud-timer {
+      font-family: "Consolas", monospace;
+      font-size: 16px;
+      font-weight: 900;
       color: #ffffff;
     }
-
-    .vehicle-tag {
-      font-size: 10px;
-      font-weight: 800;
-      padding: 2px 7px;
-      border-radius: 5px;
-      background: linear-gradient(135deg, #1e293b, #0f172a);
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      color: #fbbf24;
-    }
-
-    .race-stats {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 12px;
-      font-weight: 700;
-    }
-
-    #hud-timer {
-      font-family: "Consolas", "SFMono-Regular", monospace;
-      font-size: 16px;
-      font-weight: 800;
-      color: var(--accent);
-    }
-
     #hud-cp-label {
-      font-size: 12px;
-      color: #bae6fd;
-      font-weight: 600;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #cbd5e1;
+      max-width: 260px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    .toolbar-row {
+    .quick-pills {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
     }
 
     .hud-btn {
-      background: rgba(15, 23, 42, 0.85);
+      background: rgba(10, 14, 24, 0.84);
       color: #e2e8f0;
-      border: 1px solid rgba(148, 163, 184, 0.3);
-      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 6px;
       padding: 5px 10px;
-      font-size: 11.5px;
-      font-weight: 700;
+      font-family: "Segoe UI", sans-serif;
+      font-size: 11px;
+      font-weight: 800;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: all 0.14s ease;
     }
     .hud-btn:hover {
       background: rgba(30, 41, 59, 0.96);
-      border-color: var(--cyan);
-      color: #ffffff;
+      border-color: var(--gta-blue);
+      color: #fff;
     }
     .hud-btn.primary {
-      background: rgba(22, 163, 74, 0.25);
-      border-color: rgba(34, 197, 94, 0.6);
-      color: #86efac;
+      background: rgba(22, 163, 74, 0.3);
+      border-color: #4ade80;
+      color: #bbf7d0;
     }
-    .hud-btn.tp {
-      font-size: 10.5px;
-      padding: 4px 8px;
-      background: rgba(15, 23, 42, 0.72);
-      color: #cbd5e1;
-    }
-
-    /* === CENTER TOAST NOTIFICATION === */
-    #hud-toast {
-      position: fixed;
-      top: 18px;
-      left: 50%;
-      transform: translateX(-50%) translateY(-16px);
-      background: rgba(8, 14, 26, 0.92);
-      border: 1px solid rgba(56, 189, 248, 0.55);
-      color: #f8fafc;
-      padding: 8px 18px;
-      border-radius: 999px;
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.3px;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.22s ease, transform 0.22s ease;
-      z-index: 20;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
-    }
-    #hud-toast.visible {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
+    .hud-btn.action-q {
+      background: rgba(220, 38, 38, 0.28);
+      border-color: #f87171;
+      color: #fecaca;
     }
 
-    /* === BOTTOM LEFT GTA 6 GPS RADAR MINIMAP === */
-    #hud-bottom-left {
-      position: fixed;
-      bottom: 16px;
-      left: 16px;
-      z-index: 10;
+    #gta-menu-drawer {
+      background: rgba(8, 12, 20, 0.92);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 10px;
+      padding: 10px 12px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 7px;
+      max-width: 440px;
+      box-shadow: 0 16px 40px rgba(0,0,0,0.75);
+    }
+    #gta-menu-drawer.hidden {
+      display: none;
     }
 
-    .radar-frame {
-      position: relative;
-      width: 236px;
-      height: 168px;
-      border-radius: 12px;
-      overflow: hidden;
-      border: 2px solid rgba(226, 232, 240, 0.32);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
-      background: #0b111d;
+    #hud-incident-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: 340px;
+      pointer-events: none;
+    }
+    .inc-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      backdrop-filter: blur(8px);
+    }
+    .inc-penalty { background: rgba(127, 29, 29, 0.85); border-left: 3px solid #ef4444; color: #fecaca; }
+    .inc-bonus { background: rgba(20, 83, 45, 0.85); border-left: 3px solid #22c55e; color: #bbf7d0; }
+
+    /* === GTA 6 CONTEXTUAL ACTION BOX & FPS CROSSHAIR === */
+    #gta-action-prompt {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(6, 8, 14, 0.90);
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      border-left: 4px solid #ef4444;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-family: "Segoe UI", sans-serif;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #f8fafc;
+      z-index: 18;
+      pointer-events: none;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.7);
+      white-space: nowrap;
+    }
+    #gta-action-prompt.hidden { display: none; }
+    .prompt-key {
+      display: inline-block;
+      padding: 1px 7px;
+      margin: 0 2px;
+      border-radius: 4px;
+      background: #f8fafc;
+      color: #090d16;
+      font-weight: 900;
     }
 
-    #minimap-canvas {
-      width: 100%;
-      height: 100%;
+    #fps-crosshair {
+      display: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.75);
+      z-index: 15;
+      pointer-events: none;
+    }
+    body[data-player-mode="onfoot"] #fps-crosshair {
       display: block;
     }
 
-    .radar-street-bar {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      padding: 5px 9px;
-      background: linear-gradient(to top, rgba(6, 10, 18, 0.96), rgba(6, 10, 18, 0.65));
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-
-    #hud-street-name {
-      font-size: 12px;
-      font-weight: 800;
-      color: #f8fafc;
-    }
-
-    #hud-landmark {
-      font-size: 10.5px;
-      color: #93c5fd;
-      font-weight: 600;
-    }
-
-    .controls-hint {
-      background: var(--glass);
-      backdrop-filter: blur(10px);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 6px 10px;
-      font-size: 11px;
-      color: #cbd5e1;
-      line-height: 1.45;
-    }
-    .kbd {
-      display: inline-block;
-      padding: 1px 5px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.13);
-      color: #fff;
-      font-weight: 700;
-      font-size: 10px;
-    }
-
-    /* === BOTTOM RIGHT DIGITAL TELEMETRY CLUSTER === */
-    #hud-bottom-right {
+    #fps-hitmarker {
       position: fixed;
-      bottom: 16px;
-      right: 16px;
-      z-index: 10;
-      background: var(--glass-strong);
-      backdrop-filter: blur(14px);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 12px 16px;
-      min-width: 245px;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
-    }
-
-    .speed-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .speed-num-wrap {
-      display: flex;
-      align-items: baseline;
-      gap: 6px;
-    }
-
-    #hud-speed {
-      font-size: 46px;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-family: "Segoe UI", sans-serif;
+      font-size: 24px;
       font-weight: 900;
-      line-height: 1;
-      letter-spacing: -1.5px;
-      font-variant-numeric: tabular-nums;
-      color: #ffffff;
-    }
-
-    .speed-unit {
-      font-size: 12px;
-      font-weight: 800;
-      color: var(--muted);
-    }
-
-    #hud-gear {
-      font-size: 22px;
-      font-weight: 900;
-      padding: 3px 10px;
-      border-radius: 8px;
-      background: rgba(34, 197, 94, 0.18);
-      border: 1px solid rgba(34, 197, 94, 0.5);
-      color: #4ade80;
-    }
-
-    .bar-group {
-      margin-top: 8px;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-
-    .bar-track {
-      width: 100%;
-      height: 6px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.1);
-      overflow: hidden;
-    }
-
-    #hud-rpm-fill {
-      height: 100%;
-      width: 20%;
-      background: linear-gradient(90deg, #38bdf8, #22c55e, #f59e0b);
-      transition: width 0.06s linear;
-    }
-
-    #hud-boost-fill {
-      height: 100%;
-      width: 100%;
-      background: linear-gradient(90deg, #f59e0b, #ef4444);
-      transition: width 0.08s linear;
-    }
-
-    .bar-labels {
-      display: flex;
-      justify-content: space-between;
-      font-size: 10px;
-      font-weight: 700;
-      color: var(--muted);
-    }
-
-    .meta-row {
-      margin-top: 8px;
-      padding-top: 7px;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-      font-size: 10.5px;
-      font-weight: 700;
-    }
-
-    #hud-elevation {
-      color: #cbd5e1;
-    }
-
-    #hud-surface {
-      color: #4ade80;
-    }
-    #hud-surface[data-state="offroad"] {
-      color: #fbbf24;
-    }
-    #hud-surface[data-state="drift"] {
-      color: #fb7185;
-    }
-
-    /* Touch Controls (auto-shown on touch/narrow viewports) */
-    #touch-controls {
-      display: none;
-      position: fixed;
-      bottom: 185px;
-      left: 16px;
-      right: 16px;
-      justify-content: space-between;
-      z-index: 12;
+      color: #ef4444;
+      opacity: 0;
+      z-index: 16;
       pointer-events: none;
+      text-shadow: 0 0 8px rgba(0,0,0,0.9);
+      transition: opacity 0.08s ease, transform 0.08s ease;
     }
-    @media (max-width: 900px), (pointer: coarse) {
-      #touch-controls { display: flex; }
-      #sv-panel { width: 250px; height: 156px; }
-    }
-    .touch-cluster {
-      display: flex;
-      gap: 8px;
-      pointer-events: auto;
-    }
-    .touch-btn {
-      width: 54px;
-      height: 54px;
-      border-radius: 12px;
-      background: rgba(15, 23, 42, 0.82);
-      border: 1.5px solid rgba(255, 255, 255, 0.25);
-      color: #fff;
-      font-weight: 800;
-      font-size: 13px;
-      cursor: pointer;
+    #fps-hitmarker.active {
+      opacity: 1;
     }
 
-    /* Google Maps API Key Modal */
-    .modal-backdrop {
+    #floating-popups {
       position: fixed;
-      inset: 0;
-      background: rgba(3, 7, 18, 0.78);
-      backdrop-filter: blur(6px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 50;
-    }
-    .modal-backdrop.hidden {
-      display: none;
-    }
-    .modal-card {
-      background: #0f172a;
-      border: 1px solid rgba(56, 189, 248, 0.45);
-      border-radius: 14px;
-      padding: 20px;
-      width: min(440px, 92vw);
+      top: 42%;
+      left: 54%;
+      z-index: 17;
+      pointer-events: none;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
+      gap: 4px;
     }
-    .modal-card h3 {
-      font-size: 16px;
-      color: #f8fafc;
+    .bounty-popup {
+      font-family: "Impact", "Arial Black", sans-serif;
+      font-size: 22px;
+      letter-spacing: 0.8px;
+      text-shadow: 0 2px 8px #000;
+      animation: floatUp 1.1s ease-out forwards;
     }
-    .modal-card p {
-      font-size: 12.5px;
-      color: #cbd5e1;
-      line-height: 1.5;
-    }
-    .modal-input {
-      width: 100%;
-      padding: 9px 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.4);
-      background: #020617;
-      color: #f8fafc;
-      font-size: 13px;
-      user-select: text;
-      -webkit-user-select: text;
+    @keyframes floatUp {
+      0% { opacity: 1; transform: translateY(0) scale(0.9); }
+      20% { transform: translateY(-10px) scale(1.1); }
+      100% { opacity: 0; transform: translateY(-44px) scale(1.0); }
     }
 
-    /* === DRIVING MERIT, ZEBRA ALERT, INCIDENT FEED & RANK LEADERBOARD === */
+    #hud-toast {
+      position: fixed;
+      bottom: 222px;
+      left: 16px;
+      background: rgba(8, 11, 18, 0.90);
+      border-left: 3.5px solid var(--gta-blue);
+      color: #f8fafc;
+      padding: 7px 14px;
+      border-radius: 5px;
+      font-family: "Segoe UI", sans-serif;
+      font-size: 12px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 20;
+      max-width: 390px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.65);
+    }
+    #hud-toast.visible { opacity: 1; }
+
     #penalty-flash {
       position: fixed;
       inset: 0;
@@ -608,99 +484,197 @@
       transition: opacity 0.14s ease;
     }
 
-    .merit-strip {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      background: rgba(15, 23, 42, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      font-size: 11.5px;
-      font-weight: 800;
-    }
-
-    #hud-incident-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      max-width: 390px;
-      pointer-events: none;
-    }
-    .inc-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 4px 10px;
-      border-radius: 7px;
-      font-size: 11px;
-      font-weight: 700;
-      backdrop-filter: blur(8px);
-      animation: slideIn 0.18s ease-out;
-    }
-    .inc-penalty {
-      background: rgba(127, 29, 29, 0.82);
-      border-left: 3px solid #ef4444;
-      color: #fecaca;
-    }
-    .inc-bonus {
-      background: rgba(20, 83, 45, 0.82);
-      border-left: 3px solid #22c55e;
-      color: #bbf7d0;
-    }
-    @keyframes slideIn {
-      from { opacity: 0; transform: translateX(-12px); }
-      to { opacity: 1; transform: translateX(0); }
-    }
-
     #zebra-alert-banner {
       position: fixed;
-      top: 62px;
+      top: 56px;
       left: 50%;
       transform: translateX(-50%);
-      padding: 8px 18px;
-      border-radius: 10px;
-      font-size: 12.5px;
+      padding: 6px 16px;
+      border-radius: 6px;
+      font-family: "Segoe UI", sans-serif;
+      font-size: 12px;
       font-weight: 900;
-      letter-spacing: 0.4px;
       z-index: 19;
       pointer-events: none;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
     }
-    #zebra-alert-banner.hidden {
-      display: none;
-    }
-    #zebra-alert-banner[data-state="warn"] {
-      background: rgba(245, 158, 11, 0.94);
-      color: #0f172a;
-      border: 2px solid #fef08a;
-    }
-    #zebra-alert-banner[data-state="safe"] {
-      background: rgba(22, 163, 74, 0.92);
-      color: #ffffff;
-      border: 2px solid #86efac;
+    #zebra-alert-banner.hidden { display: none; }
+    #zebra-alert-banner[data-state="warn"] { background: rgba(245, 158, 11, 0.95); color: #090d16; }
+    #zebra-alert-banner[data-state="safe"] { background: rgba(22, 163, 74, 0.95); color: #ffffff; }
+
+    /* === BOTTOM-LEFT AUTHENTIC GTA 6 GPS RADAR + HEALTH / ARMOR / STAMINA BARS === */
+    #hud-bottom-left {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      z-index: 12;
+      display: flex;
+      flex-direction: column;
+      width: 244px;
+      font-family: "Segoe UI", sans-serif;
     }
 
-    .rank-card {
-      width: min(620px, 94vw);
-      max-height: 90vh;
-      overflow-y: auto;
+    .gta-radar-box {
+      position: relative;
+      width: 244px;
+      height: 158px;
+      background: #0a0e16;
+      border: 2px solid rgba(255, 255, 255, 0.26);
+      border-bottom: none;
+      border-radius: 6px 6px 0 0;
+      overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.8);
     }
+
+    #minimap-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Classic GTA 3-Bar Strip Directly Under Radar (Green Health | Blue Armor | Amber Boost/Stamina) */
+    .gta-vital-strip {
+      display: grid;
+      grid-template-columns: 2fr 1.2fr 1.2fr;
+      gap: 3px;
+      padding: 3px;
+      background: rgba(5, 8, 14, 0.96);
+      border: 2px solid rgba(255, 255, 255, 0.26);
+      border-top: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 0 0 6px 6px;
+    }
+    .vital-slot {
+      height: 7px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+    #gta-hp-fill { height: 100%; width: 100%; background: #22c55e; transition: width 0.15s ease; }
+    #gta-armor-fill { height: 100%; width: 100%; background: #38bdf8; transition: width 0.15s ease; }
+    #gta-stamina-fill { height: 100%; width: 100%; background: #f59e0b; transition: width 0.08s linear; }
+
+    .gta-street-caption {
+      margin-top: 5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      text-shadow: 0 2px 6px #000;
+    }
+    #hud-street-name {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    #hud-landmark {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #93c5fd;
+    }
+
+    /* === BOTTOM-RIGHT SLEEK GTA 6 SPEEDOMETER === */
+    #hud-bottom-right {
+      position: fixed;
+      bottom: 16px;
+      right: 18px;
+      z-index: 12;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: rgba(8, 11, 18, 0.72);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+    }
+
+    #hud-speed {
+      font-family: "Impact", "Arial Black", sans-serif;
+      font-size: 48px;
+      line-height: 0.95;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+    }
+    #hud-speed-unit {
+      font-family: "Segoe UI", sans-serif;
+      font-size: 11px;
+      font-weight: 900;
+      color: #94a3b8;
+    }
+    #hud-gear {
+      font-family: "Segoe UI", sans-serif;
+      font-size: 18px;
+      font-weight: 900;
+      padding: 2px 9px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--gta-amber);
+    }
+
+    /* Touch Controls */
+    #touch-controls {
+      display: none;
+      position: fixed;
+      bottom: 196px;
+      left: 16px;
+      right: 16px;
+      justify-content: space-between;
+      z-index: 14;
+      pointer-events: none;
+    }
+    @media (max-width: 900px), (pointer: coarse) {
+      #touch-controls { display: flex; }
+      #sv-panel { width: 220px; height: 136px; }
+    }
+    .touch-cluster { display: flex; gap: 7px; pointer-events: auto; }
+    .touch-btn {
+      width: 50px;
+      height: 50px;
+      border-radius: 10px;
+      background: rgba(10, 15, 28, 0.85);
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      color: #fff;
+      font-weight: 800;
+      font-size: 11px;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 6, 14, 0.82);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      font-family: "Segoe UI", sans-serif;
+    }
+    .modal-backdrop.hidden { display: none; }
+    .modal-card {
+      background: #0c1220;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-top: 3px solid var(--gta-pink);
+      border-radius: 12px;
+      padding: 20px;
+      width: min(440px, 92vw);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+    }
+    .rank-card { width: min(620px, 94vw); max-height: 90vh; overflow-y: auto; }
     .rank-hero {
       display: flex;
       align-items: center;
       gap: 16px;
       padding: 12px 14px;
-      border-radius: 12px;
-      background: rgba(2, 6, 23, 0.72);
-      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 10px;
+      background: rgba(2, 6, 18, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
     }
     #rank-grade-letter {
-      width: 68px;
-      height: 68px;
-      border-radius: 14px;
+      width: 66px;
+      height: 66px;
+      border-radius: 12px;
       border: 3px solid #fbbf24;
       display: flex;
       align-items: center;
@@ -709,82 +683,60 @@
       font-weight: 900;
       color: #fbbf24;
       flex-shrink: 0;
-      background: rgba(15, 23, 42, 0.9);
     }
-    .rank-metrics-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-    }
+    .rank-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     .metric-box {
       background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      border-radius: 9px;
-      padding: 8px 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      padding: 8px;
       text-align: center;
     }
-    .metric-box span {
-      display: block;
-      font-size: 10px;
-      color: #94a3b8;
-      font-weight: 700;
-    }
-    .metric-box strong {
-      font-size: 15px;
-      color: #f8fafc;
-      font-family: "Consolas", monospace;
-    }
+    .metric-box span { display: block; font-size: 10px; color: #94a3b8; font-weight: 700; }
+    .metric-box strong { font-size: 15px; color: #f8fafc; font-family: "Consolas", monospace; }
     .breakdown-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 6px 14px;
       padding: 10px 12px;
-      border-radius: 10px;
-      background: rgba(2, 6, 23, 0.55);
+      border-radius: 8px;
+      background: rgba(2, 6, 18, 0.6);
       font-size: 11.5px;
       color: #cbd5e1;
     }
-    .lb-table {
+    .lb-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .lb-table th { text-align: left; color: #94a3b8; font-size: 10.5px; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.18); }
+    .lb-table td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); color: #e2e8f0; }
+    .lb-table tr.player-row td { background: rgba(34, 197, 94, 0.18); color: #86efac; font-weight: 700; }
+    .modal-input {
       width: 100%;
-      border-collapse: collapse;
-      font-size: 12px;
-    }
-    .lb-table th {
-      text-align: left;
-      color: #94a3b8;
-      font-size: 10.5px;
-      padding: 6px 8px;
-      border-bottom: 1px solid rgba(148, 163, 184, 0.25);
-    }
-    .lb-table td {
-      padding: 6px 8px;
-      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
-      color: #e2e8f0;
-    }
-    .lb-table tr.player-row td {
-      background: rgba(34, 197, 94, 0.16);
-      color: #86efac;
-      font-weight: 700;
+      padding: 9px 12px;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      background: #020617;
+      color: #f8fafc;
+      font-size: 13px;
+      user-select: text;
+      -webkit-user-select: text;
     }
   </style>
 </head>
-<body data-sv-mode="pip">
+<body data-sv-mode="pip" data-player-mode="driving">
   <div id="stage">
-    <!-- 3D Three.js WebGL Racing Viewport -->
     <div id="viewport-3d">
       <canvas id="game-canvas"></canvas>
     </div>
 
-    <!-- Live Google Maps Street View Synchronized Panorama Panel -->
+    <!-- Live Google Maps Street View Dock -->
     <div id="sv-panel">
       <div class="sv-header">
         <div>
           <span class="sv-live-dot"></span>
-          <span id="sv-status-text">GOOGLE STREET VIEW · LIVE</span>
+          <span id="sv-status-text">G-MAP STREET VIEW</span>
         </div>
-        <div style="display:flex; gap:5px;">
-          <button class="hud-btn" id="btn-sv-sync" style="padding:2px 7px; font-size:10px;" title="Snap Street View right now (G)">Sync [G]</button>
-          <button class="hud-btn" id="btn-gmap-key" style="padding:2px 7px; font-size:10px;" title="Optional Google Maps JS API Key for 60fps Pano">60fps Key</button>
+        <div style="display:flex; gap:4px;">
+          <button class="hud-btn" id="btn-sv-sync" style="padding:2px 6px; font-size:9.5px;">Sync [G]</button>
+          <button class="hud-btn" id="btn-gmap-key" style="padding:2px 6px; font-size:9.5px;">API Key</button>
         </div>
       </div>
 
@@ -795,151 +747,138 @@
       </div>
 
       <div class="sv-footer">
-        <span id="sv-coords">22.31179°N, 114.18284°E · Chung Hau St</span>
-        <a id="sv-open-ext" class="sv-link" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=22.31179,114.18284" target="_blank" rel="noopener">Open G-Map ↗</a>
+        <span id="sv-coords">22.31179°N, 114.18284°E</span>
+        <a id="sv-open-ext" class="sv-link" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=22.31179,114.18284" target="_blank" rel="noopener">G-Maps ↗</a>
       </div>
     </div>
   </div>
 
-  <!-- Penalty / Speed Camera Screen Strobe & Live Zebra Crossing Alert -->
+  <div id="cinematic-vignette"></div>
   <div id="penalty-flash"></div>
-  <div id="zebra-alert-banner" class="hidden" data-state="warn">⚠️ ZEBRA CROSSING AHEAD — YIELD TO PEDESTRIANS!</div>
+  <div id="fps-crosshair"></div>
+  <div id="fps-hitmarker">✕</div>
+  <div id="floating-popups"></div>
 
-  <!-- Top-Left Vehicle & Chung Hau Street Race Controller -->
+  <!-- Contextual GTA 6 Prompt (Exit Car [Q] / Punch Gangster [P]) -->
+  <div id="gta-action-prompt" class="hidden"></div>
+  <div id="zebra-alert-banner" class="hidden" data-state="warn"></div>
+
+  <!-- Top-Right GTA 6 Cash, Merit & Active Mode Cluster -->
+  <div id="gta-top-right-money">
+    <div id="hud-cash">$1,500</div>
+    <div class="gta-sub-cash">
+      <span id="hud-merit" style="color:#4ade80;">1000 PTS</span>
+      <span id="hud-penalty" style="color:#38bdf8;">+0.0s</span>
+    </div>
+    <div id="gta-weapon-badge">🚙 iCAR V27 4WD · EXIT [Q]</div>
+  </div>
+
+  <!-- Top-Left Minimalist GTA Mission Bar + Collapsible Menu Drawer -->
   <div id="hud-top-left">
-    <div class="brand-card">
-      <div class="brand-row">
-        <div class="vehicle-badge">
-          <span>iCAR V27</span>
-          <span class="vehicle-tag">GLOSS BLACK 4WD OFF-ROAD</span>
-        </div>
-        <div class="race-stats">
-          <span id="hud-lap">STAGE 1/6</span>
-          <span id="hud-timer">00:00.00</span>
-          <span id="hud-best" style="color:#94a3b8;">RANK TARGET ≤01:18 (S+)</span>
-        </div>
-      </div>
+    <div class="gta-mission-bar">
+      <span id="hud-lap">STAGE 1/6</span>
+      <span id="hud-timer">00:00.00</span>
+      <span id="hud-cp-label">START — MTR Ho Man Tin</span>
+    </div>
 
-      <div class="merit-strip">
-        <span>🛡️ HK DRIVING MERIT: <strong id="hud-merit" style="color:#4ade80;">1000 PTS</strong></span>
-        <span>⏱️ TIME ADJ: <strong id="hud-penalty" style="color:#38bdf8;">+0.0s PEN</strong></span>
-        <span style="color:#fcd34d;">🦓 Yield Zebra · 🚲 Avoid Cyclists &amp; Footpath</span>
-      </div>
+    <div class="quick-pills">
+      <button class="hud-btn action-q" id="btn-exit-car" title="Exit or Enter Car into First-Person Mode (Q)">🥊 Exit / Enter [Q]</button>
+      <button class="hud-btn" id="btn-ranks" style="color:#fde68a;">🏆 Ranks [Tab]</button>
+      <button class="hud-btn" id="btn-sv-mode">Street View: PIP</button>
+      <button class="hud-btn" id="btn-3d-tiles" title="Stream Google Photorealistic 3D Tiles (T)">🏙️ 3D Tiles: OFF [T]</button>
+      <button class="hud-btn" id="btn-menu-toggle">☰ Menu [M]</button>
+    </div>
 
-      <div id="hud-cp-label">START — MTR Ho Man Tin Station (忠孝街)</div>
-
-      <div class="toolbar-row">
+    <div id="gta-menu-drawer" class="hidden">
+      <div class="quick-pills">
         <button class="hud-btn primary" id="btn-race">🏁 Whole Chung Hau St.</button>
         <button class="hud-btn" id="btn-circuit">🔄 2-Lap Loop</button>
         <button class="hud-btn" id="btn-freeroam">🧭 Free Roam</button>
-        <button class="hud-btn" id="btn-ranks" style="border-color:#fbbf24; color:#fde68a;">🏆 Ranks [Tab]</button>
-        <button class="hud-btn" id="btn-sv-mode">G-Map View: PIP Live</button>
         <button class="hud-btn" id="btn-cam">🎥 Cam [C]</button>
-        <button class="hud-btn" id="btn-night">Time: HK Day</button>
+        <button class="hud-btn" id="btn-night">Atmosphere: GTA Golden Sunset</button>
       </div>
-
-      <div class="toolbar-row">
-        <button class="hud-btn tp" data-tp="0.00">📍 Ho Man Tin MTR</button>
-        <button class="hud-btn tp" data-tp="0.24">🦓 Hau Man Zebra</button>
-        <button class="hud-btn tp" data-tp="0.37">🪨 Off-Road 4x4 Trail</button>
-        <button class="hud-btn tp" data-tp="0.45">📍 Oi Man Estate 愛民邨</button>
-        <button class="hud-btn tp" data-tp="0.70">🦓 Carmel School Zone</button>
+      <div class="quick-pills">
+        <button class="hud-btn" data-tp="0.03">🔴 MTR Gang Turf</button>
+        <button class="hud-btn" data-tp="0.20">🔴 PetroChina Gang</button>
+        <button class="hud-btn" data-tp="0.37">🪨 4x4 Hill Trail</button>
+        <button class="hud-btn" data-tp="0.46">🔴 Oi Man Plaza Gang</button>
+        <button class="hud-btn" data-tp="0.68">🔴 Carmel Crest Gang</button>
+      </div>
+      <div style="font-size:11px; color:#94a3b8; line-height:1.45;">
+        <strong>Drive:</strong> [WASD] Drive · [Space] Drift · [Shift] 455HP Boost · [C] Cam · [L] Roof LEDs · [N] Sunset/Night<br/>
+        <strong>On-Foot Brawl:</strong> [Q] Exit/Enter Car · [Mouse] FPS Look · [P / Left-Click] 3-Hit Punch Combo!
       </div>
     </div>
 
-    <!-- Live Violation & Skill Bonus Incident Feed -->
     <div id="hud-incident-list"></div>
   </div>
 
-  <!-- Toast Banner -->
-  <div id="hud-toast">RACE START! Chung Hau Street, Ho Man Tin</div>
+  <div id="hud-toast">CHUNG HAU ST. — Press [Q] near Red Gangster Turfs to Brawl in First-Person!</div>
 
-  <!-- Bottom-Left GTA 6 Radar Minimap & Controls Hint -->
+  <!-- Bottom-Left GTA 6 Radar + Health / Armor / Stamina Bar -->
   <div id="hud-bottom-left">
-    <div class="radar-frame">
-      <canvas id="minimap-canvas" width="236" height="168"></canvas>
-      <div class="radar-street-bar">
-        <div id="hud-street-name">Chung Hau Street 忠孝街</div>
-        <div id="hud-landmark">MTR Ho Man Tin Station & ONMANTIN</div>
-      </div>
+    <div class="gta-radar-box">
+      <canvas id="minimap-canvas" width="244" height="158"></canvas>
     </div>
-    <div class="controls-hint">
-      <span class="kbd">W</span><span class="kbd">S</span> Gas / Brake-Rev ·
-      <span class="kbd">A</span><span class="kbd">D</span> GTA Steer ·
-      <span class="kbd">Space</span> Drift ·
-      <span class="kbd">Shift</span> 455HP Boost ·
-      <span class="kbd">Tab</span> Ranks<br/>
-      <span class="kbd">V</span> Street View Mode ·
-      <span class="kbd">G</span> Snap G-Map ·
-      <span class="kbd">L</span> Roof LEDs ·
-      <span class="kbd">B</span> Look Back ·
-      <span class="kbd">R</span> Reset
+    <div class="gta-vital-strip">
+      <div class="vital-slot" title="Health"><div id="gta-hp-fill"></div></div>
+      <div class="vital-slot" title="Armor"><div id="gta-armor-fill"></div></div>
+      <div class="vital-slot" title="Overboost / Stamina"><div id="gta-stamina-fill"></div></div>
+    </div>
+    <div class="gta-street-caption">
+      <span id="hud-street-name">Chung Hau Street 忠孝街</span>
+      <span id="hud-landmark">MTR Ho Man Tin</span>
     </div>
   </div>
 
-  <!-- Bottom-Right GTA Digital Speedometer & Off-Road Telemetry -->
+  <!-- Bottom-Right Sleek GTA Speedometer / KO Counter -->
   <div id="hud-bottom-right">
-    <div class="speed-row">
-      <div class="speed-num-wrap">
-        <span id="hud-speed">0</span>
-        <span class="speed-unit">KM/H</span>
-      </div>
-      <span id="hud-gear">N</span>
-    </div>
-
-    <div class="bar-group">
-      <div class="bar-labels"><span>DUAL-MOTOR TORQUE</span><span>505 Nm</span></div>
-      <div class="bar-track"><div id="hud-rpm-fill"></div></div>
-      <div class="bar-labels"><span>REEV OVERBOOST [SHIFT]</span><span>455 HP</span></div>
-      <div class="bar-track"><div id="hud-boost-fill"></div></div>
-    </div>
-
-    <div class="meta-row">
-      <div id="hud-elevation">ALT 35m · GRADE +0%</div>
-      <div id="hud-surface" data-state="normal">4WD ASPHALT GRIP</div>
-    </div>
+    <span id="hud-speed">0</span>
+    <span id="hud-speed-unit">KM/H</span>
+    <span id="hud-gear">N</span>
   </div>
+  <div id="tiles-attribution" style="position:fixed; bottom:3px; right:18px; font-family:'Segoe UI',sans-serif; font-size:10px; color:#cbd5e1; z-index:12; pointer-events:none; text-shadow:0 1px 4px #000;"></div>
 
-  <!-- Optional Touch Controls -->
+  <!-- Mobile / Touch Controls -->
   <div id="touch-controls">
     <div class="touch-cluster">
       <button class="touch-btn" data-ctrl="left">◀</button>
       <button class="touch-btn" data-ctrl="right">▶</button>
+      <button class="touch-btn" data-ctrl="exit" style="border-color:#f87171;">[Q]</button>
     </div>
     <div class="touch-cluster">
+      <button class="touch-btn" data-ctrl="punch" style="background:rgba(220,38,38,0.8);">PUNCH</button>
       <button class="touch-btn" data-ctrl="drift">DRIFT</button>
-      <button class="touch-btn" data-ctrl="boost">BOOST</button>
       <button class="touch-btn" data-ctrl="brake">BRK</button>
-      <button class="touch-btn" data-ctrl="gas" style="background:rgba(22,163,74,0.75);">GAS</button>
+      <button class="touch-btn" data-ctrl="gas" style="background:rgba(22,163,74,0.8);">GAS</button>
     </div>
   </div>
 
-  <!-- Chung Hau St. Official Ranked Report Card & Leaderboard Modal -->
+  <!-- Ranked Report Card & Leaderboard Modal -->
   <div id="rank-modal" class="modal-backdrop hidden">
     <div class="modal-card rank-card">
-      <h3 id="rank-modal-title">🏁 CHUNG HAU ST. OFFICIAL RACE REPORT &amp; RANK</h3>
+      <h3 id="rank-modal-title">🏁 CHUNG HAU ST. MISSION PASSED — OFFICIAL RANK</h3>
       <div class="rank-hero">
         <div id="rank-grade-letter">S</div>
         <div>
-          <div id="rank-grade-title" style="font-size:14.5px; font-weight:800; color:#f8fafc;">HO MAN TIN TOUGE RANKING</div>
-          <p style="font-size:11.5px; margin-top:3px;">
-            Net Time = Raw Chung Hau St. Time + Violation Penalties − Courteous Yield &amp; 4WD Skill Bonuses.
-            (S+ ≤ 01:18 · S ≤ 01:29 · A ≤ 01:44 · B ≤ 02:05)
+          <div id="rank-grade-title" style="font-size:14.5px; font-weight:800;">HO MAN TIN TOUGE RANKING</div>
+          <p style="font-size:11.5px; color:#cbd5e1; margin-top:3px;">
+            Net Time = Raw Chung Hau St. Time + Road Violation Penalties − Gangster KO &amp; Courteous Yield Bonuses.
           </p>
         </div>
       </div>
 
       <div class="rank-metrics-grid">
         <div class="metric-box"><span>RAW TIME</span><strong id="rank-raw-time">00:00.00</strong></div>
-        <div class="metric-box"><span>PENALTY / BONUS</span><strong id="rank-pen-time">+0.0s</strong></div>
+        <div class="metric-box"><span>TIME ADJ</span><strong id="rank-pen-time">+0.0s</strong></div>
         <div class="metric-box"><span>NET RANKED TIME</span><strong id="rank-net-time" style="color:#4ade80;">00:00.00</strong></div>
-        <div class="metric-box"><span>DRIVING MERIT</span><strong id="rank-merit-pts">1000 PTS</strong></div>
+        <div class="metric-box"><span>MERIT</span><strong id="rank-merit-pts">1000 PTS</strong></div>
       </div>
 
       <div id="rank-breakdown" class="breakdown-grid"></div>
 
       <div>
-        <div style="font-size:11.5px; font-weight:800; color:#93c5fd; margin-bottom:5px;">🏆 WHOLE CHUNG HAU ST. HALL OF FAME LEADERBOARD</div>
+        <div style="font-size:11.5px; font-weight:800; color:#93c5fd; margin-bottom:5px;">🏆 WHOLE CHUNG HAU ST. HALL OF FAME</div>
         <table class="lb-table">
           <thead>
             <tr><th>POS</th><th>RANK</th><th>DRIVER / VEHICLE</th><th>NET TIME</th><th>MERIT</th></tr>
@@ -949,24 +888,24 @@
       </div>
 
       <div style="display:flex; justify-content:flex-end; gap:8px;">
-        <button class="hud-btn" id="btn-rank-close">Continue Driving</button>
-        <button class="hud-btn primary" id="btn-rank-retry">🏁 New Ranked Run (Whole Chung Hau St.)</button>
+        <button class="hud-btn" id="btn-rank-close">Resume</button>
+        <button class="hud-btn primary" id="btn-rank-retry">🏁 New Ranked Run</button>
       </div>
     </div>
   </div>
 
-  <!-- Optional Google Maps JS API Key Upgrade Modal -->
+  <!-- Optional Google Maps JS API Key Modal -->
   <div id="gmap-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <h3>Google Maps JS Street View (Optional 60fps Upgrade)</h3>
-      <p>
-        Live keyless Google Street View of <strong>Chung Hau Street, Ho Man Tin</strong> works out-of-the-box!
-        If you have a Google Maps JavaScript API key, enter it below to enable continuous 60fps <code>StreetViewPanorama</code> heading &amp; coordinate streaming.
+      <p style="font-size:12.5px; color:#cbd5e1; line-height:1.5;">
+        Keyless Google Street View of <strong>Chung Hau Street, Ho Man Tin</strong> works out-of-the-box.
+        Optionally paste a Google Maps JS API key for 60fps <code>StreetViewPanorama</code> streaming.
       </p>
-      <input id="gmap-key-input" class="modal-input" type="text" placeholder="AIzaSy... (leave blank for keyless Street View)" />
+      <input id="gmap-key-input" class="modal-input" type="text" placeholder="AIzaSy... (optional)" />
       <div style="display:flex; justify-content:flex-end; gap:8px;">
         <button class="hud-btn" id="btn-gmap-close">Cancel</button>
-        <button class="hud-btn primary" id="btn-gmap-save">Apply Street View Mode</button>
+        <button class="hud-btn primary" id="btn-gmap-save">Save</button>
       </div>
     </div>
   </div>

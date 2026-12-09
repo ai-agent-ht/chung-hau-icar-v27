@@ -1,63 +1,21 @@
-// game.js — Main Engine: GTA 6 Camera, Audio, Tire Smoke, Minimap, Race Manager & Street View Modes
+// game.js — Next-Gen GTA 6 Visual Pipeline (Sky + UnrealBloom), Driving Discipline, & Q/P FPS Street Brawler
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
 import { createICarV27 } from './icar_v27.js';
 import { GTAOffroadVehiclePhysics } from './physics.js';
 import { buildChungHauWorld, worldToGps, headingToCompassDeg } from './world_chunghau.js';
 import { GoogleStreetViewSync } from './streetview_sync.js';
+import { ORIGIN_GPS } from './chunghau_data.js';
+import { PhotorealTiles } from './photoreal_tiles.js';
 
-// === 1. PROCEDURAL HONG KONG SKYLINE ENVIRONMENT REFLECTION MAP (for Mirror-Gloss Black Clearcoat!) ===
-function buildHKReflectionEnv(renderer, isNight = false) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-
-  // Sky dome gradient
-  const skyGeo = new THREE.SphereGeometry(80, 24, 16);
-  const skyMat = new THREE.MeshBasicMaterial({
-    color: isNight ? 0x0b1326 : 0x7cb2e8,
-    side: THREE.BackSide
-  });
-  envScene.add(new THREE.Mesh(skyGeo, skyMat));
-
-  // Bright horizon studio/city reflection strips so glossy black clearcoat shows crisp body lines!
-  const horizonRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(65, 65, 16, 32, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: isNight ? 0xffa94d : 0xf8fbff,
-      side: THREE.BackSide
-    })
-  );
-  horizonRing.position.y = 8;
-  envScene.add(horizonRing);
-
-  // Overhead softbox / sun bounce
-  const sunBounce = new THREE.Mesh(
-    new THREE.PlaneGeometry(75, 75),
-    new THREE.MeshBasicMaterial({ color: isNight ? 0x38bdf8 : 0xffffff, side: THREE.DoubleSide })
-  );
-  sunBounce.position.set(15, 55, 20);
-  sunBounce.lookAt(0, 0, 0);
-  envScene.add(sunBounce);
-
-  // Warm HK neon/sodium reflection accents
-  const colors = isNight ? [0xff6b35, 0x38bdf8, 0xfbbf24, 0xf43f5e] : [0xffe8cc, 0xdbeafe, 0xffffff];
-  for (let i = 0; i < 12; i++) {
-    const ang = (i / 12) * Math.PI * 2;
-    const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(8, 22, 2),
-      new THREE.MeshBasicMaterial({ color: colors[i % colors.length] })
-    );
-    panel.position.set(Math.cos(ang) * 52, 14, Math.sin(ang) * 52);
-    panel.lookAt(0, 10, 0);
-    envScene.add(panel);
-  }
-
-  const rt = pmrem.fromScene(envScene, 0.02);
-  pmrem.dispose();
-  return rt.texture;
-}
-
-// === 2. SYNTHESIZED WEB AUDIO ENGINE (iCAR V27 REEV Dual-Motor + Tire Drift Screech + Horn) ===
-class VehicleSoundEngine {
+// === 1. SYNTHESIZED WEB AUDIO (REEV Dual-Motor + Tire Screech + Fist Punch Whoosh & KO Impact!) ===
+class GameAudioEngine {
   constructor() {
     this.ctx = null;
     this.started = false;
@@ -71,17 +29,16 @@ class VehicleSoundEngine {
       this.ctx = new AudioCtx();
 
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.24;
+      this.master.gain.value = 0.25;
       this.master.connect(this.ctx.destination);
 
-      // Dual-motor EV inverter harmonic + 1.5T REEV growl
       this.motorOsc = this.ctx.createOscillator();
       this.motorOsc.type = 'sawtooth';
       this.motorFilter = this.ctx.createBiquadFilter();
       this.motorFilter.type = 'lowpass';
-      this.motorFilter.frequency.value = 340;
+      this.motorFilter.frequency.value = 320;
       this.motorGain = this.ctx.createGain();
-      this.motorGain.gain.value = 0.08;
+      this.motorGain.gain.value = 0.05;
       this.motorOsc.connect(this.motorFilter);
       this.motorFilter.connect(this.motorGain);
       this.motorGain.connect(this.master);
@@ -90,16 +47,16 @@ class VehicleSoundEngine {
       this.whineOsc = this.ctx.createOscillator();
       this.whineOsc.type = 'sine';
       this.whineGain = this.ctx.createGain();
-      this.whineGain.gain.value = 0.03;
+      this.whineGain.gain.value = 0.02;
       this.whineOsc.connect(this.whineGain);
       this.whineGain.connect(this.master);
       this.whineOsc.start();
 
-      // Tire screech / off-road gravel noise
       const bufSize = this.ctx.sampleRate * 1.5;
       const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
       const data = noiseBuf.getChannelData(0);
       for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+      this.noiseBuf = noiseBuf;
 
       this.noiseSrc = this.ctx.createBufferSource();
       this.noiseSrc.buffer = noiseBuf;
@@ -121,11 +78,19 @@ class VehicleSoundEngine {
     }
   }
 
-  update(speedKmh, throttle, isDrifting, isOffroad, isBoosting) {
+  updateDriving(speedKmh, throttle, isDrifting, isOffroad, isBoosting, onFoot) {
     if (!this.started || this.muted) return;
     if (this.ctx.state === 'suspended') this.ctx.resume();
 
     const t = this.ctx.currentTime;
+    if (onFoot) {
+      // Quiet idle hum when parked on foot
+      this.motorGain.gain.setTargetAtTime(0.015, t, 0.08);
+      this.whineGain.gain.setTargetAtTime(0.0, t, 0.08);
+      this.screechGain.gain.setTargetAtTime(0.0, t, 0.05);
+      return;
+    }
+
     const norm = Math.min(1, speedKmh / 145);
     this.motorOsc.frequency.setTargetAtTime(52 + norm * 175 + throttle * 35, t, 0.05);
     this.motorFilter.frequency.setTargetAtTime(240 + norm * 900 + (isBoosting ? 450 : 0), t, 0.06);
@@ -144,6 +109,61 @@ class VehicleSoundEngine {
       this.screechGain.gain.setTargetAtTime(Math.min(0.16, speedKmh * 0.0022), t, 0.05);
     } else {
       this.screechGain.gain.setTargetAtTime(0.0, t, 0.06);
+    }
+  }
+
+  playPunchSwing() {
+    this.init();
+    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(520, now);
+    filt.frequency.exponentialRampToValueAtTime(190, now + 0.14);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(this.master);
+    src.start(now);
+    src.stop(now + 0.16);
+  }
+
+  playPunchHit(isKO = false) {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Heavy sub-bass thud + crisp slap crack!
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isKO ? 175 : 140, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + (isKO ? 0.26 : 0.14));
+    g.gain.setValueAtTime(isKO ? 0.55 : 0.38, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isKO ? 0.28 : 0.16));
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.30);
+
+    if (isKO) {
+      // GTA KO Cash/Bounty Chime!
+      [523.25, 659.25, 1046.5].forEach((freq, i) => {
+        const bell = this.ctx.createOscillator();
+        const bg = this.ctx.createGain();
+        bell.type = 'sine';
+        bell.frequency.value = freq;
+        const st = now + 0.06 + i * 0.07;
+        bg.gain.setValueAtTime(0.16, st);
+        bg.gain.exponentialRampToValueAtTime(0.001, st + 0.24);
+        bell.connect(bg);
+        bg.connect(this.master);
+        bell.start(st);
+        bell.stop(st + 0.25);
+      });
     }
   }
 
@@ -169,7 +189,6 @@ class VehicleSoundEngine {
     this.init();
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
-    // Two-tone HK traffic enforcement warning chirp
     [680, 440].forEach((freq, idx) => {
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
@@ -205,7 +224,7 @@ class VehicleSoundEngine {
   }
 }
 
-// === 3. MAIN GAME BOOTSTRAP ===
+// === 2. NEXT-GEN RENDERER, PHYSICAL SKY & UNREAL BLOOM POST-PROCESSING ===
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({
   canvas,
@@ -218,84 +237,538 @@ renderer.setSize(canvas.clientWidth || window.innerWidth, canvas.clientHeight ||
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.18;
+renderer.toneMappingExposure = 1.08;
 
 const scene = new THREE.Scene();
-let isNightMode = false;
-const daySkyColor = new THREE.Color(0x8ec5fc);
-const nightSkyColor = new THREE.Color(0x09101f);
-scene.background = daySkyColor;
-scene.fog = new THREE.FogExp2(0x9dc9f2, 0.0014);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 1600);
+scene.add(camera); // camera added to scene so First-Person 3D Arms render cleanly as children of camera!
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 1400);
+// Post-Processing Composer (ACES + HDR UnrealBloom for Headlights, Taillights & HK Neon Signs!)
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
 
-// Lighting (Golden Hong Kong Sun + Hemisphere Bounce)
-const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3b4238, 1.15);
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.42, // subtle next-gen bloom strength
+  0.38, // tight radius
+  0.88  // high threshold so only HDR lights/neon/sparks bloom!
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// Physical Atmospheric Sky (Default: GTA 6 Golden-Hour Kowloon Sunset!)
+const sky = new Sky();
+sky.scale.setScalar(4500);
+scene.add(sky);
+
+const hemiLight = new THREE.HemisphereLight(0xffd6a5, 0x2b3340, 0.95);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.5);
-sunLight.position.set(-80, 140, 90);
+const sunLight = new THREE.DirectionalLight(0xffb870, 3.2);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.near = 10;
-sunLight.shadow.camera.far = 360;
-const dShadow = 55;
+sunLight.shadow.camera.near = 8;
+sunLight.shadow.camera.far = 340;
+const dShadow = 52;
 sunLight.shadow.camera.left = -dShadow;
 sunLight.shadow.camera.right = dShadow;
 sunLight.shadow.camera.top = dShadow;
 sunLight.shadow.camera.bottom = -dShadow;
-sunLight.shadow.bias = -0.0005;
+sunLight.shadow.bias = -0.0004;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
-// Build Reflection Environment + Glossy Black Off-Road iCAR V27 + 3D Chung Hau Street World!
-let envTexture = buildHKReflectionEnv(renderer, false);
-scene.environment = envTexture;
+// 3 Lighting Presets: 0 = GTA 6 Golden Sunset (Default!), 1 = Kowloon Neon Night, 2 = Bright HK Noon
+let timePresetIdx = 0;
+const timePresets = [
+  {
+    name: 'GTA Golden Sunset',
+    elevation: 6.2,
+    azimuth: 238,
+    turbidity: 7.5,
+    rayleigh: 2.8,
+    sunColor: 0xffa95c,
+    sunIntensity: 3.3,
+    hemiSky: 0xffcda2,
+    hemiGround: 0x282c37,
+    hemiInt: 0.92,
+    fogColor: 0xd98a6c,
+    fogDensity: 0.0011,
+    exposure: 1.06,
+    bloom: 0.45
+  },
+  {
+    name: 'HK Neon Night',
+    elevation: -6.0,
+    azimuth: 230,
+    turbidity: 4.0,
+    rayleigh: 0.4,
+    sunColor: 0x475569,
+    sunIntensity: 0.35,
+    hemiSky: 0x1e293b,
+    hemiGround: 0x090d16,
+    hemiInt: 0.38,
+    fogColor: 0x080e1c,
+    fogDensity: 0.0016,
+    exposure: 1.24,
+    bloom: 0.68
+  },
+  {
+    name: 'HK Clear Noon',
+    elevation: 48.0,
+    azimuth: 165,
+    turbidity: 3.8,
+    rayleigh: 1.35,
+    sunColor: 0xfff8eb,
+    sunIntensity: 2.9,
+    hemiSky: 0xdbeafe,
+    hemiGround: 0x3a433b,
+    hemiInt: 1.15,
+    fogColor: 0xa6ccf0,
+    fogDensity: 0.0009,
+    exposure: 1.02,
+    bloom: 0.34
+  }
+];
 
-const world = buildChungHauWorld(scene);
+let envTexture = null;
+const sunDirVec = new THREE.Vector3();
+
+function applyTimePreset(idx, worldRef = null, carRef = null) {
+  const p = timePresets[idx];
+  const skyUniforms = sky.material.uniforms;
+  skyUniforms['turbidity'].value = p.turbidity;
+  skyUniforms['rayleigh'].value = p.rayleigh;
+  skyUniforms['mieCoefficient'].value = 0.006;
+  skyUniforms['mieDirectionalG'].value = 0.82;
+
+  const phi = THREE.MathUtils.degToRad(90 - p.elevation);
+  const theta = THREE.MathUtils.degToRad(p.azimuth);
+  sunDirVec.setFromSphericalCoords(1, phi, theta);
+  skyUniforms['sunPosition'].value.copy(sunDirVec);
+
+  sunLight.color.setHex(p.sunColor);
+  sunLight.intensity = p.sunIntensity;
+  hemiLight.color.setHex(p.hemiSky);
+  hemiLight.groundColor.setHex(p.hemiGround);
+  hemiLight.intensity = p.hemiInt;
+  renderer.toneMappingExposure = p.exposure;
+  bloomPass.strength = p.bloom;
+
+  if (svSync?.viewMode !== 'ar_backdrop') {
+    sky.visible = true;
+    scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
+  }
+
+  // Generate Real Physical Atmospheric + Neon City Reflection Cubemap!
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const envSky = new Sky();
+  envSky.scale.setScalar(500);
+  envSky.material.uniforms['turbidity'].value = p.turbidity;
+  envSky.material.uniforms['rayleigh'].value = p.rayleigh;
+  envSky.material.uniforms['mieCoefficient'].value = 0.006;
+  envSky.material.uniforms['mieDirectionalG'].value = 0.82;
+  envSky.material.uniforms['sunPosition'].value.copy(sunDirVec);
+  envScene.add(envSky);
+
+  // Add glowing neon city horizon strips so glossy black clearcoat catches vibrant Kowloon reflections!
+  const stripColors = [0xff2a85, 0x00f0ff, 0xffaa33, 0xffffff, 0x38bdf8];
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2;
+    const neonCard = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 20),
+      new THREE.MeshBasicMaterial({ color: stripColors[i % stripColors.length], side: THREE.DoubleSide })
+    );
+    neonCard.position.set(Math.cos(ang) * 60, 12, Math.sin(ang) * 60);
+    neonCard.lookAt(0, 10, 0);
+    envScene.add(neonCard);
+  }
+
+  if (envTexture) envTexture.dispose();
+  envTexture = pmrem.fromScene(envScene, 0.015).texture;
+  pmrem.dispose();
+  scene.environment = envTexture;
+
+  if (carRef) carRef.updateEnvMap(envTexture);
+  if (worldRef) worldRef.updateEnvMap(envTexture);
+
+  const btnNight = document.getElementById('btn-night');
+  if (btnNight) btnNight.textContent = `Atmosphere: ${p.name}`;
+}
+
+// === 3. BUILD 3D FIRST-PERSON BRAWLER ARMS & FISTS (Attached to Camera for On-Foot Mode!) ===
+function buildFirstPersonFists() {
+  const fpsGroup = new THREE.Group();
+  fpsGroup.visible = false;
+
+  const jacketMat = new THREE.MeshPhysicalMaterial({ color: 0x101318, roughness: 0.3, clearcoat: 0.5 });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.45 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe2b181, roughness: 0.5 });
+  const redWrapMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+
+  const makeArm = (isLeft) => {
+    const s = isLeft ? -1 : 1; // In camera local space (-Z forward, +X right, -X left, +Y up)
+    const pivot = new THREE.Group();
+    pivot.position.set(s * 0.27, -0.26, -0.44);
+
+    // Forearm sleeve
+    const sleeve = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.11, 0.36, 3, 0.035), jacketMat);
+    sleeve.position.set(0, -0.04, 0.14);
+    sleeve.rotation.x = 0.32;
+    sleeve.rotation.y = -s * 0.18;
+    pivot.add(sleeve);
+
+    // Wrist wrap
+    const wrap = new THREE.Mesh(new RoundedBoxGeometry(0.095, 0.095, 0.07, 2, 0.02), redWrapMat);
+    wrap.position.set(-s * 0.03, 0.02, -0.03);
+    pivot.add(wrap);
+
+    // Sculpted Fist + Knuckles + Tactical Half-Glove
+    const fist = new THREE.Mesh(new RoundedBoxGeometry(0.115, 0.105, 0.13, 3, 0.035), skinMat);
+    fist.position.set(-s * 0.04, 0.04, -0.11);
+    pivot.add(fist);
+
+    const gloveBack = new THREE.Mesh(new RoundedBoxGeometry(0.118, 0.06, 0.09, 2, 0.02), gloveMat);
+    gloveBack.position.set(-s * 0.04, 0.065, -0.09);
+    pivot.add(gloveBack);
+
+    fpsGroup.add(pivot);
+    return pivot;
+  };
+
+  const leftFist = makeArm(true);
+  const rightFist = makeArm(false);
+  camera.add(fpsGroup);
+
+  return { fpsGroup, leftFist, rightFist };
+}
+
+// === 4. INITIALIZE WORLD, VEHICLE, AUDIO & STREET VIEW ===
+const svSync = new GoogleStreetViewSync({
+  container: document.getElementById('sv-panel'),
+  frameA: document.getElementById('sv-frame-a'),
+  frameB: document.getElementById('sv-frame-b'),
+  jsPanoDiv: document.getElementById('sv-js-pano'),
+  statusBadge: document.getElementById('sv-status-text'),
+  coordsLabel: document.getElementById('sv-coords'),
+  externalLink: document.getElementById('sv-open-ext')
+});
+
+applyTimePreset(0);
+const world = buildChungHauWorld(scene, envTexture);
 const carModel = createICarV27(envTexture);
 scene.add(carModel.root);
 
 const physics = new GTAOffroadVehiclePhysics(carModel, world);
-const sound = new VehicleSoundEngine();
+const sound = new GameAudioEngine();
+const fpsArms = buildFirstPersonFists();
 
-// Place iCAR V27 at Chung Hau Street Starting Grid (near MTR Ho Man Tin Station & ONMANTIN!)
-function teleportToCurveT(t, laneShift = -2.2) {
-  const idx = Math.floor(((t % 1) + 1) % 1 * world.roadSamples.length);
-  const s = world.roadSamples[idx];
-  const heading = Math.atan2(s.tan.x, s.tan.z);
-  const spawnPos = s.pos.clone().addScaledVector(s.right, laneShift);
-  physics.reset(spawnPos.x, spawnPos.y + 0.05, spawnPos.z, heading);
-  // Snap camera immediately behind car
-  camOrbitYaw = 0;
-  camOrbitPitch = 0.08;
-  const gps = worldToGps(spawnPos.x, spawnPos.z);
-  svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(heading), true);
+// Optional Google Photorealistic 3D Tiles Streaming (T key / button)
+let photorealTiles = null;
+let tilesMode = 'off'; // 'off' | 'hybrid' | 'photoreal'
+
+function cyclePhotorealTiles() {
+  if (!svSync.apiKey) {
+    document.getElementById('gmap-modal')?.classList.remove('hidden');
+    showToast('Enter a Google Maps API Key (with Map Tiles API enabled) to stream 3D Tiles!');
+    return;
+  }
+  const order = ['off', 'hybrid', 'photoreal'];
+  tilesMode = order[(order.indexOf(tilesMode) + 1) % order.length];
+
+  if (tilesMode !== 'off' && !photorealTiles) {
+    photorealTiles = new PhotorealTiles({
+      scene,
+      camera,
+      renderer,
+      apiKey: svSync.apiKey,
+      originGps: ORIGIN_GPS,
+      baseElevation: 35.0,
+      attributionEl: document.getElementById('tiles-attribution'),
+      onError: (msg) => showToast(msg)
+    });
+  }
+  if (photorealTiles) {
+    photorealTiles.setVisible(tilesMode !== 'off');
+    photorealTiles.setNight(timePresetIdx === 1);
+  }
+  world.setProceduralCityVisible(tilesMode !== 'photoreal');
+
+  const btnTiles = document.getElementById('btn-3d-tiles');
+  if (btnTiles) btnTiles.textContent = `🏙️ 3D Tiles: ${tilesMode.toUpperCase()} [T]`;
+  showToast(`Google Photorealistic 3D Tiles: ${tilesMode.toUpperCase()}`);
 }
 
-// === 4. TIRE SMOKE & OFF-ROAD DUST PARTICLE POOL ===
+// === 5. PLAYER ON-FOOT FIRST-PERSON STATE (Q to Exit/Enter Car, P / Left-Click to Punch!) ===
+const playerFoot = {
+  active: false, // false = driving iCAR V27, true = On-Foot First-Person Mode!
+  pos: new THREE.Vector3(),
+  velY: 0,
+  grounded: true,
+  yaw: 0,
+  pitch: 0,
+  walkCycle: 0,
+  hp: 100,
+  armor: 100,
+  regenTimer: 0,
+  // Punch Combo State
+  punchTimer: 0,
+  punchDuration: 0.26,
+  comboStep: 0, // 0 = Left Jab, 1 = Right Cross, 2 = Heavy Uppercut!
+  punchHand: 'left',
+  cameraShake: 0,
+  hitStopTimer: 0,
+  cash: 1500
+};
+
+function toggleExitEnterVehicle() {
+  if (!playerFoot.active) {
+    // Exit the iCAR V27! (Brake car cleanly and step out driver's right door!)
+    if (physics.speedKmh > 42) {
+      showToast('Slow down below 40 km/h before jumping out of the iCAR V27!');
+      return;
+    }
+    physics.vel.set(0, 0, 0);
+    physics.speedKmh = 0;
+
+    // Right-hand HK driver door offset (-X local is Right!)
+    const exitOffset = new THREE.Vector3(-1.85, 0, 0.35).applyAxisAngle(new THREE.Vector3(0, 1, 0), physics.heading);
+    playerFoot.pos.copy(physics.pos).add(exitOffset);
+    playerFoot.pos.y = world.getGroundInfo(playerFoot.pos.x, playerFoot.pos.z).height;
+    playerFoot.velY = 0;
+    playerFoot.yaw = physics.heading;
+    playerFoot.pitch = -0.04;
+    playerFoot.active = true;
+
+    // Auto-face nearest gangster if one is within 24m!
+    const nearG = world.findNearestActiveGangster(playerFoot.pos.x, playerFoot.pos.z);
+    if (nearG.gangster && nearG.dist < 24) {
+      playerFoot.yaw = Math.atan2(nearG.gangster.pos.x - playerFoot.pos.x, nearG.gangster.pos.z - playerFoot.pos.z);
+    }
+
+    fpsArms.fpsGroup.visible = true;
+    document.body.dataset.playerMode = 'onfoot';
+    showToast('🥊 ON FOOT (FIRST-PERSON) — Move [WASD] · Look [Mouse] · Punch Gangsters [P / Click] · Enter Car [Q]');
+  } else {
+    // Re-enter the parked iCAR V27!
+    const distToCar = playerFoot.pos.distanceTo(physics.pos);
+    if (distToCar > 8.5) {
+      showToast(`Walk closer to your parked iCAR V27 (${Math.round(distToCar)}m away — follow Cyan Radar Icon!)`);
+      return;
+    }
+    playerFoot.active = false;
+    fpsArms.fpsGroup.visible = false;
+    carModel.setParkedMode(false);
+    if (document.pointerLockElement === canvas) {
+      document.exitPointerLock();
+    }
+    document.body.dataset.playerMode = 'driving';
+    camInitialized = false;
+    showToast('🚙 Back in iCAR V27 Off-Road 4WD — Punch the Throttle [W]!');
+  }
+}
+
+function triggerPlayerPunch() {
+  if (!playerFoot.active) return;
+  if (playerFoot.punchTimer > 0.05) return; // mid-swing
+
+  const isUppercut = playerFoot.comboStep === 2;
+  playerFoot.punchHand = playerFoot.comboStep === 0 ? 'left' : 'right';
+  playerFoot.punchDuration = isUppercut ? 0.32 : 0.23;
+  playerFoot.punchTimer = playerFoot.punchDuration;
+  playerFoot.comboStep = (playerFoot.comboStep + 1) % 3;
+
+  sound.playPunchSwing();
+
+  // Forward look direction in XZ plane
+  const lookDir = new THREE.Vector3(Math.sin(playerFoot.yaw), 0, Math.cos(playerFoot.yaw)).normalize();
+  const res = world.tryPunchGangster(playerFoot.pos, lookDir, isUppercut);
+
+  if (res.hit) {
+    sound.playPunchHit(res.knockedOut);
+    playerFoot.cameraShake = res.knockedOut ? 0.16 : 0.075;
+    if (res.knockedOut) playerFoot.hitStopTimer = 0.045; // crisp GTA/arcade KO hit-stop!
+
+    // Burst golden/crimson punch sparks!
+    for (let s = 0; s < (res.knockedOut ? 14 : 7); s++) {
+      emitSpark(res.impactPos.x, res.impactPos.y, res.impactPos.z, res.knockedOut);
+    }
+
+    flashHitmarker(res.knockedOut);
+
+    if (res.knockedOut) {
+      raceState.counts.gangstersKO++;
+      playerFoot.cash += 500;
+      recordDrivingEvent(`🥊 KO'd Street Gangster! (+$500 Bounty)`, +250, -3.0, 'bonus');
+    } else {
+      playerFoot.cash += 100;
+      raceState.merit += 50;
+      spawnFloatingPopup(isUppercut ? 'UPPERCUT! +50 PTS' : 'HIT! +50 PTS', '#fbbf24');
+    }
+  }
+}
+
+function onGangsterCounterPunch() {
+  if (!playerFoot.active) return;
+  playerFoot.regenTimer = 4.0;
+  playerFoot.cameraShake = 0.11;
+  sound.playPunchHit(false);
+  triggerScreenFlash('rgba(220, 38, 38, 0.36)');
+
+  if (playerFoot.armor > 0) {
+    playerFoot.armor = Math.max(0, playerFoot.armor - 18);
+  } else {
+    playerFoot.hp = Math.max(15, playerFoot.hp - 16);
+  }
+}
+
+function flashHitmarker(isKO) {
+  const hm = document.getElementById('fps-hitmarker');
+  if (!hm) return;
+  hm.classList.add('active');
+  hm.style.color = isKO ? '#fbbf24' : '#ef4444';
+  hm.style.transform = isKO ? 'translate(-50%, -50%) scale(1.45)' : 'translate(-50%, -50%) scale(1.1)';
+  setTimeout(() => hm.classList.remove('active'), 150);
+}
+
+function spawnFloatingPopup(text, color = '#4ade80') {
+  const wrap = document.getElementById('floating-popups');
+  if (!wrap) return;
+  const div = document.createElement('div');
+  div.className = 'bounty-popup';
+  div.style.color = color;
+  div.textContent = text;
+  wrap.appendChild(div);
+  setTimeout(() => div.remove(), 1150);
+}
+
+function updateOnFootFPS(dt, input, nowSec) {
+  // Regenerate health slowly out of combat
+  if (playerFoot.regenTimer > 0) {
+    playerFoot.regenTimer -= dt;
+  } else if (playerFoot.hp < 100) {
+    playerFoot.hp = Math.min(100, playerFoot.hp + 12 * dt);
+  }
+
+  // Keyboard turning fallback if user hasn't clicked pointer lock
+  if (document.pointerLockElement !== canvas && !isPointerDragging) {
+    if (keys['ArrowLeft']) playerFoot.yaw += 2.1 * dt;
+    if (keys['ArrowRight']) playerFoot.yaw -= 2.1 * dt;
+  }
+
+  // First-person WASD movement + Sprint + Jump
+  let moveFwd = 0;
+  let moveStrafe = 0;
+  if (keys['KeyW'] || keys['ArrowUp']) moveFwd += 1;
+  if (keys['KeyS'] || keys['ArrowDown']) moveFwd -= 1;
+  if (keys['KeyA']) moveStrafe += 1;  // +Left
+  if (keys['KeyD']) moveStrafe -= 1;  // -Left = Right
+
+  const speed = input.boost ? 8.4 : 5.2;
+  const fwdX = Math.sin(playerFoot.yaw);
+  const fwdZ = Math.cos(playerFoot.yaw);
+  const leftX = Math.cos(playerFoot.yaw);
+  const leftZ = -Math.sin(playerFoot.yaw);
+
+  let vx = fwdX * moveFwd + leftX * moveStrafe;
+  let vz = fwdZ * moveFwd + leftZ * moveStrafe;
+  const vLen = Math.hypot(vx, vz);
+  if (vLen > 0.01) {
+    vx = (vx / vLen) * speed;
+    vz = (vz / vLen) * speed;
+    playerFoot.walkCycle += dt * (input.boost ? 14 : 9.5);
+  }
+
+  const nextX = playerFoot.pos.x + vx * dt;
+  const nextZ = playerFoot.pos.z + vz * dt;
+  const col = world.resolveCollision(nextX, nextZ, 0.45);
+  playerFoot.pos.x = col.hit ? col.x : nextX;
+  playerFoot.pos.z = col.hit ? col.z : nextZ;
+
+  // Jump & Grounding
+  const groundY = world.getGroundInfo(playerFoot.pos.x, playerFoot.pos.z).height;
+  if (input.handbrake && playerFoot.grounded) {
+    playerFoot.velY = 6.4;
+    playerFoot.grounded = false;
+  }
+  playerFoot.velY -= 18.5 * dt;
+  playerFoot.pos.y += playerFoot.velY * dt;
+  if (playerFoot.pos.y <= groundY) {
+    playerFoot.pos.y = groundY;
+    playerFoot.velY = 0;
+    playerFoot.grounded = true;
+  }
+
+  // First-Person Eye Camera + Walk Head-Bob + Punch Recoil Shake
+  const bobY = vLen > 0.1 && playerFoot.grounded ? Math.sin(playerFoot.walkCycle) * 0.045 : 0;
+  const bobX = vLen > 0.1 && playerFoot.grounded ? Math.cos(playerFoot.walkCycle * 0.5) * 0.025 : 0;
+  playerFoot.cameraShake *= Math.exp(-14 * dt);
+  const shakeX = (Math.random() - 0.5) * playerFoot.cameraShake;
+  const shakeY = (Math.random() - 0.5) * playerFoot.cameraShake;
+
+  camera.fov += (74 - camera.fov) * Math.min(1, 10 * dt);
+  camera.updateProjectionMatrix();
+
+  camera.position.set(
+    playerFoot.pos.x + leftX * bobX + shakeX,
+    playerFoot.pos.y + 1.68 + bobY + shakeY,
+    playerFoot.pos.z + leftZ * bobX
+  );
+
+  // Remember Three.js camera looks down local -Z!
+  // To face world (sin(yaw), 0, cos(yaw)) = +Z when yaw=0, camera Y rotation is (yaw + Math.PI)!
+  const camEuler = new THREE.Euler(playerFoot.pitch, playerFoot.yaw + Math.PI, 0, 'YXZ');
+  camera.quaternion.setFromEuler(camEuler);
+
+  // Animate 3D First-Person Brawler Fists!
+  const idleSwayX = Math.sin(nowSec * 2.6) * 0.012;
+  const idleSwayY = Math.cos(nowSec * 5.2) * 0.01 + bobY * 0.45;
+
+  let leftThrust = 0, rightThrust = 0, uppercutLift = 0;
+  if (playerFoot.punchTimer > 0) {
+    playerFoot.punchTimer = Math.max(0, playerFoot.punchTimer - dt);
+    const prog = 1.0 - playerFoot.punchTimer / playerFoot.punchDuration;
+    const curve = Math.sin(prog * Math.PI); // smooth snap out & retract
+    if (playerFoot.punchHand === 'left') {
+      leftThrust = curve * 0.44;
+    } else {
+      rightThrust = curve * 0.48;
+      if (playerFoot.comboStep === 0) uppercutLift = curve * 0.22; // 3rd hit uppercut!
+    }
+  }
+
+  fpsArms.leftFist.position.set(-0.25 + idleSwayX + leftThrust * 0.22, -0.25 + idleSwayY + leftThrust * 0.08, -0.42 - leftThrust);
+  fpsArms.leftFist.rotation.set(leftThrust * 0.45, -leftThrust * 0.35, 0);
+
+  fpsArms.rightFist.position.set(0.25 - idleSwayX - rightThrust * 0.24, -0.25 + idleSwayY + uppercutLift + rightThrust * 0.08, -0.42 - rightThrust);
+  fpsArms.rightFist.rotation.set(rightThrust * 0.5 + uppercutLift * 1.4, rightThrust * 0.38, 0);
+
+  // Keep parked iCAR V27 hazard lights & cyan entry ring pulsing!
+  carModel.setParkedMode(true, nowSec);
+}
+
+// === 6. TIRE SMOKE & PUNCH IMPACT SPARK PARTICLE POOLS ===
 const smokeParticles = [];
-const smokeGeo = new THREE.SphereGeometry(0.32, 8, 8);
-for (let i = 0; i < 55; i++) {
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xd1d5db,
-    transparent: true,
-    opacity: 0
-  });
+const smokeGeo = new THREE.SphereGeometry(0.34, 10, 10);
+for (let i = 0; i < 60; i++) {
+  const mat = new THREE.MeshBasicMaterial({ color: 0xd1d5db, transparent: true, opacity: 0 });
   const m = new THREE.Mesh(smokeGeo, mat);
   m.visible = false;
   scene.add(m);
-  smokeParticles.push({ mesh: m, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0 });
+  smokeParticles.push({ mesh: m, life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0, isSpark: false });
 }
 let smokeCursor = 0;
 
 function emitWheelSmoke(x, y, z, isDirt) {
   const p = smokeParticles[smokeCursor];
   smokeCursor = (smokeCursor + 1) % smokeParticles.length;
+  p.isSpark = false;
   p.mesh.position.set(x + (Math.random() - 0.5) * 0.3, y + 0.15, z + (Math.random() - 0.5) * 0.3);
   p.mesh.scale.setScalar(0.55);
   p.mesh.material.color.setHex(isDirt ? 0x9c7a54 : 0xe5e7eb);
-  p.mesh.material.opacity = isDirt ? 0.48 : 0.42;
+  p.mesh.material.opacity = isDirt ? 0.46 : 0.38;
   p.mesh.visible = true;
   p.vx = (Math.random() - 0.5) * 1.4;
   p.vy = 0.9 + Math.random() * 1.1;
@@ -304,7 +777,23 @@ function emitWheelSmoke(x, y, z, isDirt) {
   p.maxLife = 0.65 + Math.random() * 0.35;
 }
 
-function updateSmoke(dt) {
+function emitSpark(x, y, z, isGold) {
+  const p = smokeParticles[smokeCursor];
+  smokeCursor = (smokeCursor + 1) % smokeParticles.length;
+  p.isSpark = true;
+  p.mesh.position.set(x, y, z);
+  p.mesh.scale.setScalar(0.16);
+  p.mesh.material.color.setHex(isGold ? 0xfbbf24 : 0xff4444);
+  p.mesh.material.opacity = 1.0;
+  p.mesh.visible = true;
+  p.vx = (Math.random() - 0.5) * 5.5;
+  p.vy = 1.5 + Math.random() * 3.8;
+  p.vz = (Math.random() - 0.5) * 5.5;
+  p.life = 0.001;
+  p.maxLife = 0.34 + Math.random() * 0.18;
+}
+
+function updateParticles(dt) {
   for (const p of smokeParticles) {
     if (p.life <= 0) continue;
     p.life += dt;
@@ -317,55 +806,68 @@ function updateSmoke(dt) {
     p.mesh.position.x += p.vx * dt;
     p.mesh.position.y += p.vy * dt;
     p.mesh.position.z += p.vz * dt;
-    p.mesh.scale.setScalar(0.55 + prog * 1.9);
-    p.mesh.material.opacity = (1 - prog) * 0.42;
+    if (p.isSpark) {
+      p.vy -= 12 * dt;
+      p.mesh.scale.setScalar(0.18 * (1 - prog));
+      p.mesh.material.opacity = 1 - prog;
+    } else {
+      p.mesh.scale.setScalar(0.55 + prog * 1.9);
+      p.mesh.material.opacity = (1 - prog) * 0.38;
+    }
   }
 }
 
-// === 5. GOOGLE STREET VIEW LIVE SYNC INITIALIZATION ===
-const svSync = new GoogleStreetViewSync({
-  container: document.getElementById('sv-panel'),
-  frameA: document.getElementById('sv-frame-a'),
-  frameB: document.getElementById('sv-frame-b'),
-  jsPanoDiv: document.getElementById('sv-js-pano'),
-  statusBadge: document.getElementById('sv-status-text'),
-  coordsLabel: document.getElementById('sv-coords'),
-  externalLink: document.getElementById('sv-open-ext')
-});
+function teleportToCurveT(t, laneShift = -2.2) {
+  if (playerFoot.active) {
+    playerFoot.active = false;
+    fpsArms.fpsGroup.visible = false;
+    carModel.setParkedMode(false);
+    document.body.dataset.playerMode = 'driving';
+  }
+  const idx = Math.floor(((t % 1) + 1) % 1 * world.roadSamples.length);
+  const s = world.roadSamples[idx];
+  const heading = Math.atan2(s.tan.x, s.tan.z);
+  const spawnPos = s.pos.clone().addScaledVector(s.right, laneShift);
+  physics.reset(spawnPos.x, spawnPos.y + 0.05, spawnPos.z, heading);
+  camOrbitYaw = 0;
+  camOrbitPitch = 0.08;
+  camInitialized = false;
+  const gps = worldToGps(spawnPos.x, spawnPos.z);
+  svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(heading), true);
+}
 
 function applySvVisualMode(mode) {
   svSync.setViewMode(mode);
   const modeBtn = document.getElementById('btn-sv-mode');
   const labels = {
-    pip: 'G-Map View: PIP Live',
-    split: 'G-Map View: 50/50 Split',
-    ar_backdrop: 'G-Map View: Street View AR',
-    hidden: 'G-Map View: Hidden'
+    pip: 'Street View: PIP',
+    split: 'Street View: 50/50',
+    ar_backdrop: 'Street View: AR',
+    hidden: 'Street View: Off'
   };
-  if (modeBtn) modeBtn.textContent = labels[mode] || 'G-Map View';
+  if (modeBtn) modeBtn.textContent = labels[mode] || 'Street View';
 
   if (mode === 'ar_backdrop') {
-    // Transparent WebGL background so Live Google Street View fills the windshield backdrop behind our 3D iCAR V27!
+    sky.visible = false;
     scene.background = null;
     scene.fog = null;
     renderer.setClearColor(0x000000, 0);
     world.worldGroup.visible = false;
   } else {
     world.worldGroup.visible = true;
-    scene.background = isNightMode ? nightSkyColor : daySkyColor;
-    scene.fog = new THREE.FogExp2(isNightMode ? 0x09101f : 0x9dc9f2, 0.0014);
+    sky.visible = true;
+    const p = timePresets[timePresetIdx];
+    scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
   }
   handleResize();
 }
 
-// === 6. INPUT CONTROLS (Keyboard + Mouse Orbit + Gamepad + Touch Buttons) ===
+// === 7. INPUT CONTROLS (Keyboard + Pointer-Lock FPS Look + GTA Mouse Orbit + Gamepad) ===
 const keys = {};
 let roofLightsOn = true;
-// Camera modes: 0 = GTA Dynamic Chase, 1 = GTA Far Action Chase, 2 = Hood/Bullbar Offroad POV, 3 = Front Wheel Suspension Cam
 let cameraMode = 0;
-const cameraModeNames = ['GTA Dynamic Chase', 'GTA Wide Action Cam', 'Hood & Bullbar POV', '4x4 Coilover Wheel Cam'];
+const cameraModeNames = ['GTA 6 Low Chase', 'GTA Wide Action', 'Hood & Bullbar POV', '4x4 Coilover Cam'];
 
-// Mouse free-look GTA orbit around vehicle
 let isPointerDragging = false;
 let camOrbitYaw = 0;
 let camOrbitPitch = 0.08;
@@ -377,7 +879,6 @@ let camInitialized = false;
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
-    // Don't block typing inside API key input
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
     e.preventDefault();
   }
@@ -385,28 +886,45 @@ window.addEventListener('keydown', (e) => {
 
   sound.init();
 
-  if (e.code === 'Tab') {
+  if (e.code === 'KeyQ') {
+    toggleExitEnterVehicle();
+  } else if (e.code === 'KeyP') {
+    if (playerFoot.active) {
+      triggerPlayerPunch();
+    } else {
+      showToast('Press [Q] to exit your iCAR V27 first, then press [P] to punch gangsters!');
+    }
+  } else if (e.code === 'KeyT') {
+    cyclePhotorealTiles();
+  } else if (e.code === 'KeyM') {
+    document.getElementById('gta-menu-drawer')?.classList.toggle('hidden');
+  } else if (e.code === 'Tab') {
     toggleRankModal();
-  } else if (e.code === 'KeyC') {
+  } else if (e.code === 'KeyC' && !playerFoot.active) {
     cameraMode = (cameraMode + 1) % cameraModeNames.length;
     showToast(`Camera: ${cameraModeNames[cameraMode]}`);
   } else if (e.code === 'KeyV') {
     const next = svSync.cycleViewMode();
     applySvVisualMode(next);
-    const gps = worldToGps(physics.pos.x, physics.pos.z);
-    svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(physics.heading), true);
-    showToast(`Google Street View Mode: ${next.toUpperCase()}`);
+    const activePos = playerFoot.active ? playerFoot.pos : physics.pos;
+    const activeHeading = playerFoot.active ? playerFoot.yaw : physics.heading;
+    const gps = worldToGps(activePos.x, activePos.z);
+    svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(activeHeading), true);
   } else if (e.code === 'KeyG') {
-    const gps = worldToGps(physics.pos.x, physics.pos.z);
-    svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(physics.heading), true);
-    showToast('Synced Google Street View to exact GPS spot!');
+    const activePos = playerFoot.active ? playerFoot.pos : physics.pos;
+    const activeHeading = playerFoot.active ? playerFoot.yaw : physics.heading;
+    const gps = worldToGps(activePos.x, activePos.z);
+    svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(activeHeading), true);
+    showToast('Google Street View synced to exact GPS spot!');
   } else if (e.code === 'KeyL') {
     roofLightsOn = !roofLightsOn;
     carModel.setRoofLights(roofLightsOn);
-    showToast(`6-Pod Roof Off-Road Spotlights: ${roofLightsOn ? 'ON' : 'OFF'}`);
+    showToast(`6-Pod Roof Off-Road LEDs: ${roofLightsOn ? 'ON' : 'OFF'}`);
   } else if (e.code === 'KeyN') {
-    toggleNightMode();
-  } else if (e.code === 'KeyH') {
+    timePresetIdx = (timePresetIdx + 1) % timePresets.length;
+    applyTimePreset(timePresetIdx, world, carModel);
+    showToast(`Atmosphere: ${timePresets[timePresetIdx].name}`);
+  } else if (e.code === 'KeyH' && !playerFoot.active) {
     sound.honk();
   } else if (e.code === 'KeyR') {
     const info = world.getGroundInfo(physics.pos.x, physics.pos.z);
@@ -415,30 +933,42 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('keyup', (e) => {
-  keys[e.code] = false;
-});
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
 canvas.addEventListener('pointerdown', (e) => {
-  isPointerDragging = true;
   sound.init();
+  if (playerFoot.active) {
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+      canvas.requestPointerLock();
+    }
+    if (e.button === 0) triggerPlayerPunch();
+  } else {
+    isPointerDragging = true;
+  }
 });
-window.addEventListener('pointerup', () => {
-  isPointerDragging = false;
-});
+window.addEventListener('pointerup', () => { isPointerDragging = false; });
+
 window.addEventListener('pointermove', (e) => {
+  if (playerFoot.active) {
+    if (document.pointerLockElement === canvas || isPointerDragging || e.buttons === 1) {
+      playerFoot.yaw -= e.movementX * 0.0032;
+      playerFoot.pitch = THREE.MathUtils.clamp(playerFoot.pitch - e.movementY * 0.0028, -0.85, 0.85);
+    }
+    return;
+  }
   if (!isPointerDragging) return;
   camOrbitYaw -= e.movementX * 0.0055;
   camOrbitPitch = THREE.MathUtils.clamp(camOrbitPitch + e.movementY * 0.004, -0.12, 0.55);
   lastOrbitInteraction = performance.now();
 });
 
-// Touch / On-Screen Pedals support
 const touchState = { throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
 document.querySelectorAll('[data-ctrl]').forEach((btn) => {
   const act = btn.dataset.ctrl;
   const setFlag = (down) => {
     sound.init();
+    if (act === 'exit' && down) { toggleExitEnterVehicle(); return; }
+    if (act === 'punch' && down) { triggerPlayerPunch(); return; }
     if (act === 'gas') touchState.throttle = down ? 1 : 0;
     if (act === 'brake') touchState.brake = down ? 1 : 0;
     if (act === 'left') touchState.steer = down ? 1 : 0;
@@ -463,7 +993,6 @@ function pollControls() {
   let boost = Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || touchState.boost);
   let lookBack = Boolean(keys['KeyB']);
 
-  // Standard Gamepad Support (Xbox / DualSense GTA layout: R2 throttle, L2 brake, Left Stick steer, R1 handbrake, X/A boost)
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const gp of pads) {
     if (!gp) continue;
@@ -472,43 +1001,18 @@ function pollControls() {
     if (Math.abs(gp.axes[0]) > 0.12) steer = -gp.axes[0];
     if (gp.buttons[5]?.pressed || gp.buttons[0]?.pressed) handbrake = true;
     if (gp.buttons[2]?.pressed) boost = true;
-    if (Math.abs(gp.axes[2]) > 0.15) {
-      camOrbitYaw -= gp.axes[2] * 0.04;
-      lastOrbitInteraction = performance.now();
-    }
   }
 
   return { throttle, brake, steer, handbrake, boost, lookBack };
 }
 
-// === 7. DAY / HONG KONG NIGHT LIGHTING TOGGLE ===
-function toggleNightMode() {
-  isNightMode = !isNightMode;
-  envTexture = buildHKReflectionEnv(renderer, isNightMode);
-  scene.environment = envTexture;
-  carModel.updateEnvMap(envTexture);
-
-  if (svSync.viewMode !== 'ar_backdrop') {
-    scene.background = isNightMode ? nightSkyColor : daySkyColor;
-    scene.fog = new THREE.FogExp2(isNightMode ? 0x09101f : 0x9dc9f2, 0.0014);
-  }
-  sunLight.intensity = isNightMode ? 0.35 : 2.5;
-  sunLight.color.setHex(isNightMode ? 0x64748b : 0xfff5e4);
-  hemiLight.intensity = isNightMode ? 0.32 : 1.15;
-  renderer.toneMappingExposure = isNightMode ? 1.35 : 1.18;
-
-  const btnNight = document.getElementById('btn-night');
-  if (btnNight) btnNight.textContent = isNightMode ? 'Time: HK Night' : 'Time: HK Day';
-  showToast(isNightMode ? 'Hong Kong Neon Night Mode (Gloss Black Reflections Enhanced)' : 'Hong Kong Daylight Mode');
-}
-
-// === 8. RACE, DRIVING MERIT PENALTIES & CHUNG HAU ST. RANKING MANAGER ===
-const LEADERBOARD_KEY = 'chunghau_v27_leaderboard_v1';
+// === 8. RACE, DRIVING MERIT, GANGSTER BOUNTIES & CHUNG HAU ST. LEADERBOARD ===
+const LEADERBOARD_KEY = 'chunghau_v27_leaderboard_v2';
 
 const DEFAULT_BENCHMARKS = [
-  { driver: 'Red Minibus Uncle (紅Van車神)', netMs: 76400, rawMs: 76400, merit: 1050, rank: 'S+', badge: 'HO MAN TIN TOUGE GOD', isAi: true },
-  { driver: 'Oi Man Taxi King (愛民紅的王)', netMs: 85800, rawMs: 85800, merit: 960, rank: 'S', badge: 'RED MINIBUS KING', isAi: true },
-  { driver: 'iCAR V27 Off-Road Spec', netMs: 97500, rawMs: 99000, merit: 880, rank: 'A', badge: 'OI MAN PRO RACER', isAi: true },
+  { driver: 'Red Minibus Uncle (紅Van車神)', netMs: 76400, rawMs: 76400, merit: 1250, rank: 'S+', badge: 'HO MAN TIN TOUGE GOD', isAi: true },
+  { driver: 'Oi Man Taxi King (愛民紅的王)', netMs: 85800, rawMs: 85800, merit: 1060, rank: 'S', badge: 'RED MINIBUS KING', isAi: true },
+  { driver: 'iCAR V27 Off-Road Spec', netMs: 97500, rawMs: 99000, merit: 920, rank: 'A', badge: 'OI MAN PRO RACER', isAi: true },
   { driver: 'HKTD Driving Examiner (考牌主任)', netMs: 115000, rawMs: 115000, merit: 1000, rank: 'B', badge: 'HKTD PASS · P-PLATE', isAi: true }
 ];
 
@@ -525,37 +1029,25 @@ function saveRunToLeaderboard(entry) {
   list.push(entry);
   list.sort((a, b) => a.netMs - b.netMs);
   const trimmed = list.slice(0, 8);
-  try {
-    localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(trimmed));
-  } catch (_) {}
+  try { localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(trimmed)); } catch (_) {}
   return trimmed;
 }
 
 export function computeChungHauRank(netMs, merit, counts, mode = 'chung_hau_sprint') {
-  const scale = mode === 'circuit' ? 2.25 : 1.0; // scale thresholds if 2-lap full circuit
+  const scale = mode === 'circuit' ? 2.25 : 1.0;
   const netSec = netMs / 1000;
   const severeHits = counts.pedestrianHits + counts.cyclistHits;
 
-  if (merit < 250 || severeHits >= 3) {
-    return { grade: 'F', title: 'LICENSE REVOKED · 釘牌重考', color: '#ef4444' };
-  }
-  if (netSec <= 78 * scale && merit >= 920 && severeHits === 0) {
-    return { grade: 'S+', title: 'HO MAN TIN TOUGE GOD · 忠孝街車神', color: '#fbbf24' };
-  }
-  if (netSec <= 89 * scale && merit >= 800 && severeHits === 0) {
-    return { grade: 'S', title: 'RED MINIBUS KING · 紅Van王', color: '#38bdf8' };
-  }
-  if (netSec <= 104 * scale && merit >= 650) {
-    return { grade: 'A', title: 'OI MAN PRO RACER · 高級車手', color: '#22c55e' };
-  }
-  if (netSec <= 125 * scale && merit >= 480) {
-    return { grade: 'B', title: 'HKTD PASS (P-PLATE) · 考牌合格', color: '#a3e635' };
-  }
+  if (merit < 250 || severeHits >= 3) return { grade: 'F', title: 'LICENSE REVOKED · 釘牌重考', color: '#ef4444' };
+  if (netSec <= 78 * scale && merit >= 920 && severeHits === 0) return { grade: 'S+', title: 'HO MAN TIN LEGEND · 忠孝街車神', color: '#fbbf24' };
+  if (netSec <= 89 * scale && merit >= 800 && severeHits === 0) return { grade: 'S', title: 'RED MINIBUS KING · 紅Van王', color: '#38bdf8' };
+  if (netSec <= 104 * scale && merit >= 650) return { grade: 'A', title: 'OI MAN PRO RACER · 高級車手', color: '#22c55e' };
+  if (netSec <= 125 * scale && merit >= 480) return { grade: 'B', title: 'HKTD PASS (P-PLATE) · 考牌合格', color: '#a3e635' };
   return { grade: 'C', title: 'RECKLESS DRIVER · 危險駕駛扣分', color: '#fb923c' };
 }
 
 const raceState = {
-  mode: 'chung_hau_sprint', // 'chung_hau_sprint' (Whole Chung Hau St. End-to-End) | 'circuit' (2-Lap Loop) | 'freeroam'
+  mode: 'chung_hau_sprint',
   active: true,
   nextCp: 1,
   lap: 1,
@@ -564,7 +1056,6 @@ const raceState = {
   elapsedMs: 0,
   bestNetMs: null,
   finished: false,
-  // Merit & Penalty Ledger
   merit: 1000,
   penaltySec: 0,
   bonusSec: 0,
@@ -576,6 +1067,7 @@ const raceState = {
     footpathRollOns: 0,
     trafficCollisions: 0,
     speedCameraFlashes: 0,
+    gangstersKO: 0,
     skillBonuses: 0
   },
   incidents: []
@@ -591,6 +1083,8 @@ function resetDisciplineLedger() {
   raceState.merit = 1000;
   raceState.penaltySec = 0;
   raceState.bonusSec = 0;
+  playerFoot.hp = 100;
+  playerFoot.armor = 100;
   raceState.counts = {
     pedestrianHits: 0,
     cyclistHits: 0,
@@ -599,6 +1093,7 @@ function resetDisciplineLedger() {
     footpathRollOns: 0,
     trafficCollisions: 0,
     speedCameraFlashes: 0,
+    gangstersKO: 0,
     skillBonuses: 0
   };
   raceState.incidents = [];
@@ -617,26 +1112,23 @@ function recordDrivingEvent(label, pointsDelta, timeDeltaSec, type = 'penalty') 
 
   const signPts = pointsDelta >= 0 ? `+${pointsDelta}` : `${pointsDelta}`;
   const signSec = timeDeltaSec > 0 ? `+${timeDeltaSec.toFixed(1)}s` : (timeDeltaSec < 0 ? `${timeDeltaSec.toFixed(1)}s` : '');
-  const entry = {
-    label,
-    meta: `${signPts} PTS ${signSec}`.trim(),
-    type,
-    ts: performance.now()
-  };
+  const entry = { label, meta: `${signPts} PTS ${signSec}`.trim(), type };
   raceState.incidents.unshift(entry);
-  if (raceState.incidents.length > 5) raceState.incidents.pop();
+  if (raceState.incidents.length > 4) raceState.incidents.pop();
 
   if (type === 'penalty') {
     sound.playPenalty();
-    triggerScreenFlash('rgba(239, 68, 68, 0.30)');
+    triggerScreenFlash('rgba(239, 68, 68, 0.28)');
+    spawnFloatingPopup(`${signPts} PTS`, '#f87171');
   } else if (type === 'camera_flash') {
     sound.playPenalty();
     triggerScreenFlash('rgba(255, 255, 255, 0.85)', true);
+    spawnFloatingPopup(`FLASHED! ${signPts} PTS`, '#fb7185');
   } else {
     sound.playBonus();
+    spawnFloatingPopup(`${signPts} PTS ${signSec}`, '#4ade80');
   }
 
-  showToast(`${label} (${entry.meta})`);
   renderIncidentFeed();
 }
 
@@ -656,14 +1148,10 @@ function renderIncidentFeed() {
   const feed = document.getElementById('hud-incident-list');
   if (!feed) return;
   feed.innerHTML = raceState.incidents
-    .map((it) => {
-      const cls = it.type === 'bonus' ? 'inc-bonus' : 'inc-penalty';
-      return `<div class="inc-item ${cls}"><span>${it.label}</span><strong>${it.meta}</strong></div>`;
-    })
+    .map((it) => `<div class="inc-item ${it.type === 'bonus' ? 'inc-bonus' : 'inc-penalty'}"><span>${it.label}</span><strong>${it.meta}</strong></div>`)
     .join('');
 }
 
-// Start Whole Chung Hau St. Ranked Point-to-Point Sprint (CP 0 -> CP 6 Finish Arch at end of Chung Hau St!)
 function startWholeChungHauSprint() {
   raceState.mode = 'chung_hau_sprint';
   raceState.active = true;
@@ -677,7 +1165,7 @@ function startWholeChungHauSprint() {
   teleportToCurveT(0.0, -2.0);
   highlightCheckpoint(1);
   closeRankModal();
-  showToast('RANKED RUN: Race the Whole Chung Hau St. — Obey Zebra Crossings & Avoid Pedestrians/Cyclists!');
+  showToast('CHUNG HAU ST. RANKED RUN — Race Fast, Yield Zebra Crossings, & Press [Q] + [P] to Brawl Street Gangsters!');
 }
 
 function startFullCircuitRace() {
@@ -702,12 +1190,11 @@ function setFreeRoam() {
   resetDisciplineLedger();
   world.checkpoints.forEach(cp => { cp.gateGroup.visible = false; });
   closeRankModal();
-  showToast('Free Roam: Cruise Chung Hau Street & No.12 Hill Off-Road Trail');
+  showToast('FREE ROAM: Cruise Chung Hau St, Off-Road Trail & Fight Gangster Crews [Q] + [P]!');
 }
 
 function highlightCheckpoint(targetIdx) {
   world.checkpoints.forEach((cp, idx) => {
-    // In Whole Chung Hau St. Sprint, hide CP 7 (Fat Kwong return gate) so finish at CP 6 is unmistakable!
     if (raceState.mode === 'chung_hau_sprint' && idx === 7) {
       cp.gateGroup.visible = false;
       return;
@@ -717,7 +1204,7 @@ function highlightCheckpoint(targetIdx) {
     const baseHex = cp.isChungHauFinish ? 0xf59e0b : 0x38bdf8;
     cp.archMat.color.setHex(isTarget ? 0x22c55e : baseHex);
     cp.archMat.emissive.setHex(isTarget ? 0x22c55e : baseHex);
-    cp.archMat.opacity = isTarget ? 0.90 : (cp.isChungHauFinish ? 0.55 : 0.24);
+    cp.archMat.opacity = isTarget ? 0.90 : (cp.isChungHauFinish ? 0.55 : 0.22);
   });
 }
 
@@ -725,9 +1212,7 @@ function finishRankedRun() {
   raceState.finished = true;
   const rawMs = raceState.elapsedMs;
   const netMs = Math.max(10000, rawMs + (raceState.penaltySec - raceState.bonusSec) * 1000);
-  if (!raceState.bestNetMs || netMs < raceState.bestNetMs) {
-    raceState.bestNetMs = netMs;
-  }
+  if (!raceState.bestNetMs || netMs < raceState.bestNetMs) raceState.bestNetMs = netMs;
   const rankObj = computeChungHauRank(netMs, raceState.merit, raceState.counts, raceState.mode);
 
   if (raceState.mode === 'chung_hau_sprint') {
@@ -741,7 +1226,6 @@ function finishRankedRun() {
       isPlayer: true
     });
   }
-
   openRankModal(true, { rawMs, netMs, rankObj });
 }
 
@@ -749,40 +1233,66 @@ function updateRaceProgress() {
   if (!raceState.active || raceState.finished) return;
   raceState.elapsedMs = performance.now() - raceState.startTime;
 
+  const checkPos = playerFoot.active ? playerFoot.pos : physics.pos;
   const targetCp = world.checkpoints[raceState.nextCp];
-  const dist = physics.pos.distanceTo(targetCp.pos);
-  if (dist < 14.0) {
-    const gps = worldToGps(physics.pos.x, physics.pos.z);
+  if (checkPos.distanceTo(targetCp.pos) < 14.0) {
+    const gps = worldToGps(checkPos.x, checkPos.z);
     svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(physics.heading), false);
 
-    // Check if player just crossed the Whole Chung Hau St. Finish Gate (CP 6)!
     if (raceState.mode === 'chung_hau_sprint' && targetCp.isChungHauFinish) {
       finishRankedRun();
       return;
     }
-
     if (raceState.nextCp === 0) {
       if (raceState.lap >= raceState.totalLaps) {
         finishRankedRun();
         return;
-      } else {
-        raceState.lap++;
-        showToast(`LAP ${raceState.lap}/${raceState.totalLaps} — Keep Pushing Up Chung Hau St!`);
       }
+      raceState.lap++;
+      showToast(`LAP ${raceState.lap}/${raceState.totalLaps}`);
     } else {
       showToast(`✓ ${targetCp.label}`);
     }
-
     raceState.nextCp = (raceState.nextCp + 1) % world.checkpoints.length;
     highlightCheckpoint(raceState.nextCp);
   }
 }
 
-// === 8B. REAL-TIME ROAD SAFETY VIOLATION & SKILL BONUS DETECTOR ===
-function checkDrivingRulesAndPenalties(dt, ground) {
+function checkDrivingRulesAndPrompts(dt, ground) {
   if (raceState.finished) return;
-
   if (trafficCrashCooldown > 0) trafficCrashCooldown = Math.max(0, trafficCrashCooldown - dt);
+
+  // Contextual GTA 6 Action Prompt (Top-Center Prompt for Q Exit/Enter Car & P Punch Gangsters!)
+  const elPrompt = document.getElementById('gta-action-prompt');
+  const activePos = playerFoot.active ? playerFoot.pos : physics.pos;
+  const nearGang = world.findNearestActiveGangster(activePos.x, activePos.z);
+
+  if (playerFoot.active) {
+    const distToCar = playerFoot.pos.distanceTo(physics.pos);
+    if (nearGang.gangster && nearGang.dist < 3.0) {
+      elPrompt.innerHTML = `🥊 PRESS <span class="prompt-key">P</span> OR <span class="prompt-key">CLICK</span> TO PUNCH GANGSTER (+250 PTS BOUNTY)`;
+      elPrompt.classList.remove('hidden');
+    } else if (distToCar <= 6.5) {
+      elPrompt.innerHTML = `🚙 PRESS <span class="prompt-key">Q</span> TO ENTER GLOSS BLACK iCAR V27`;
+      elPrompt.classList.remove('hidden');
+    } else if (nearGang.gangster && nearGang.dist < 24) {
+      elPrompt.innerHTML = `🔴 GANGSTER ${Math.round(nearGang.dist)}m AHEAD — SPRINT <span class="prompt-key">SHIFT+W</span> &amp; PUNCH <span class="prompt-key">P</span>`;
+      elPrompt.classList.remove('hidden');
+    } else {
+      elPrompt.classList.add('hidden');
+    }
+    // Driving penalties don't apply while walking on foot!
+    document.getElementById('zebra-alert-banner')?.classList.add('hidden');
+    return;
+  }
+
+  // While Driving: Prompt player when passing a Black-Suit Street Gangster crew!
+  if (nearGang.gangster && nearGang.dist < 30) {
+    elPrompt.innerHTML = `🔴 STREET GANGSTERS SPOTTED (${Math.round(nearGang.dist)}m) — BRAKE &amp; PRESS <span class="prompt-key">Q</span> TO EXIT CAR &amp; PUNCH <span class="prompt-key">P</span>!`;
+    elPrompt.classList.remove('hidden');
+  } else {
+    elPrompt.classList.add('hidden');
+  }
 
   const carX = physics.pos.x;
   const carZ = physics.pos.z;
@@ -790,7 +1300,7 @@ function checkDrivingRulesAndPenalties(dt, ground) {
   const carFwdX = Math.sin(physics.heading);
   const carFwdZ = Math.cos(physics.heading);
 
-  // 1. FOOTPATH ROLL-ON PENALTY (剷上行人路) — Distinct from legal No.12 Hill Off-Road 4x4 Trail!
+  // 1. Footpath Roll-On Penalty
   if (ground.surface === 'footpath') {
     if (!footpathWasActive && speedKmh > 3.5) {
       footpathWasActive = true;
@@ -802,25 +1312,24 @@ function checkDrivingRulesAndPenalties(dt, ground) {
       if (footpathRepeatTimer <= 0) {
         footpathRepeatTimer = 1.5;
         raceState.counts.footpathRollOns++;
-        recordDrivingEvent('⚠️ Driving on Footpath (持續佔用行人路)', -35, 1.0, 'penalty');
+        recordDrivingEvent('⚠️ Driving on Footpath', -35, 1.0, 'penalty');
       }
     }
   } else {
     footpathWasActive = false;
   }
 
-  // 2. BONUS FOR TAKING THE DESIGNATED NO.12 HILL 4WD OFF-ROAD TRAIL
+  // 2. Legal No.12 Hill Off-Road Trail Bonus
   if (ground.surface === 'offroad' && !offroadBonusAwarded && speedKmh > 20) {
     offroadBonusAwarded = true;
     raceState.counts.skillBonuses++;
     recordDrivingEvent('🪨 V27 Off-Road 4x4 Trail Bonus!', +120, -3.0, 'bonus');
   }
 
-  // 3. PEDESTRIAN COLLISION CHECK (-300 PTS, +10.0s Penalty)
+  // 3. Pedestrian Hit Penalty (-300 PTS)
   for (const ped of world.pedestrians) {
     if (ped.hitCooldown > 0) continue;
-    const d = Math.hypot(carX - ped.pos.x, carZ - ped.pos.z);
-    if (d < 1.68 && speedKmh > 2.5) {
+    if (Math.hypot(carX - ped.pos.x, carZ - ped.pos.z) < 1.68 && speedKmh > 2.5) {
       ped.hitCooldown = 4.0;
       ped.knockOffset = 2.6;
       raceState.counts.pedestrianHits++;
@@ -828,7 +1337,7 @@ function checkDrivingRulesAndPenalties(dt, ground) {
     }
   }
 
-  // 4. CYCLIST COLLISION (-250 PTS, +8.0s Penalty) & SAFE PASS BONUS (+30 PTS)
+  // 4. Cyclist Hit Penalty (-250 PTS) & Safe Overtake Bonus
   for (const cyc of world.cyclists) {
     const d = Math.hypot(carX - cyc.pos.x, carZ - cyc.pos.z);
     if (cyc.hitCooldown <= 0 && d < 1.92 && speedKmh > 3.0) {
@@ -839,11 +1348,11 @@ function checkDrivingRulesAndPenalties(dt, ground) {
     } else if (cyc.hitCooldown <= 0 && cyc.passRewardCooldown <= 0 && d >= 2.35 && d <= 4.6 && speedKmh > 28) {
       cyc.passRewardCooldown = 14.0;
       raceState.counts.skillBonuses++;
-      recordDrivingEvent('✓ Safe Cyclist Overtake (安全超越單車)', +30, -0.5, 'bonus');
+      recordDrivingEvent('✓ Safe Cyclist Overtake', +30, -0.5, 'bonus');
     }
   }
 
-  // 5. HONG KONG ZEBRA CROSSING YIELD / STOP RULE (斑馬線停車讓行人)
+  // 5. Zebra Crossing Stop/Yield Rule
   const elZebraAlert = document.getElementById('zebra-alert-banner');
   let activeAlertHtml = '';
   let activeAlertState = '';
@@ -852,43 +1361,32 @@ function checkDrivingRulesAndPenalties(dt, ground) {
     const dx = zc.pos.x - carX;
     const dz = zc.pos.z - carZ;
     const dist = Math.hypot(dx, dz);
-    // Positive aheadDist means zebra crossing is ahead of the vehicle
     const aheadDist = dx * carFwdX + dz * carFwdZ;
 
     if (dist > 36) {
-      // Reset crossing visit flags once vehicle leaves zone
-      if (dist > 44) {
-        zc.playerStoppedBefore = false;
-        zc.yieldRewarded = false;
-      }
+      if (dist > 44) { zc.playerStoppedBefore = false; zc.yieldRewarded = false; }
       continue;
     }
 
     if (zc.pedestrianOnCrossing) {
-      // Approaching within 4m..28m ahead of crossing
       if (aheadDist > 3.2 && aheadDist < 28) {
         if (speedKmh < 8.5) {
           zc.playerStoppedBefore = true;
           if (!zc.yieldRewarded) {
             zc.yieldRewarded = true;
             raceState.counts.zebraYields++;
-            recordDrivingEvent('✓ Yielded Before Zebra Crossing (斑馬線禮讓行人)', +50, -1.5, 'bonus');
+            recordDrivingEvent('✓ Yielded at Zebra Crossing', +50, -1.5, 'bonus');
           }
         }
-        if (zc.playerStoppedBefore) {
-          activeAlertHtml = `✓ ZEBRA YIELD VERIFIED — ${zc.name}`;
-          activeAlertState = 'safe';
-        } else {
-          activeAlertHtml = `⚠️ ZEBRA CROSSING ${Math.round(aheadDist)}m — STOP / SLOW BELOW 8 KM/H FOR PEDESTRIANS!`;
-          activeAlertState = 'warn';
-        }
+        activeAlertHtml = zc.playerStoppedBefore
+          ? `✓ ZEBRA YIELD VERIFIED — ${zc.name}`
+          : `⚠️ ZEBRA CROSSING ${Math.round(aheadDist)}m — STOP / SLOW BELOW 8 KM/H!`;
+        activeAlertState = zc.playerStoppedBefore ? 'safe' : 'warn';
       }
-
-      // Crossing right over the zebra stripes without having stopped!
       if (dist < 4.5 && speedKmh > 11.5 && !zc.playerStoppedBefore && zc.violationCooldown <= 0) {
         zc.violationCooldown = 6.0;
         raceState.counts.zebraViolations++;
-        recordDrivingEvent('🚨 DID NOT STOP BEFORE ZEBRA CROSSING! (衝斑馬線)', -150, 5.0, 'penalty');
+        recordDrivingEvent('🚨 IGNORED ZEBRA CROSSING! (衝斑馬線)', -150, 5.0, 'penalty');
       }
     }
   }
@@ -903,29 +1401,28 @@ function checkDrivingRulesAndPenalties(dt, ground) {
     }
   }
 
-  // 6. HONG KONG SPEED CAMERA ENFORCEMENT (75 KM/H ESTATE/SCHOOL ZONE)
+  // 6. Speed Camera Trap
   for (const sc of world.speedCameras) {
     if (sc.cooldown > 0) continue;
-    const d = Math.hypot(carX - sc.pos.x, carZ - sc.pos.z);
-    if (d < 8.5 && speedKmh > sc.limitKmh + 3) {
+    if (Math.hypot(carX - sc.pos.x, carZ - sc.pos.z) < 8.5 && speedKmh > sc.limitKmh + 3) {
       sc.cooldown = 12.0;
       raceState.counts.speedCameraFlashes++;
-      recordDrivingEvent(`📸 Speed Camera Flashed ${Math.round(speedKmh)} km/h! (快相超速)`, -80, 2.0, 'camera_flash');
+      recordDrivingEvent(`📸 Speed Camera ${Math.round(speedKmh)} km/h!`, -80, 2.0, 'camera_flash');
     }
   }
 
-  // 7. TRAFFIC COLLISION PENALTY (HK Red Taxi / KMB Bus / Minibus)
+  // 7. Traffic Crash
   if (physics.lastCollision?.hit && physics.lastCollision.hitKind === 'traffic' && trafficCrashCooldown <= 0 && speedKmh > 14) {
     trafficCrashCooldown = 2.8;
     raceState.counts.trafficCollisions++;
-    recordDrivingEvent('💥 Traffic Collision (撞到香港巴士/的士)', -120, 4.0, 'penalty');
+    recordDrivingEvent('💥 Traffic Collision', -120, 4.0, 'penalty');
   }
 
-  // 8. CLEAN TOUGE DRIFT SKILL BONUS
+  // 8. Clean Drift Bonus
   if (physics.isDrifting && ground.surface === 'asphalt' && speedKmh > 36) {
     driftHoldTimer += dt;
     if (driftHoldTimer >= 1.15) {
-      driftHoldTimer = -2.0; // cooldown before next drift bonus
+      driftHoldTimer = -2.0;
       raceState.counts.skillBonuses++;
       recordDrivingEvent('🔥 Clean V27 AWD Touge Drift!', +40, -0.8, 'bonus');
     }
@@ -934,22 +1431,19 @@ function checkDrivingRulesAndPenalties(dt, ground) {
   }
 }
 
-// === 8C. RANK & LEADERBOARD MODAL UI ===
+// === 9. RANK & LEADERBOARD MODAL ===
 function openRankModal(isFinishReport = false, summary = null) {
   const modalEl = document.getElementById('rank-modal');
   if (!modalEl) return;
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
 
   const rawMs = summary ? summary.rawMs : raceState.elapsedMs;
-  const netMs = summary
-    ? summary.netMs
-    : Math.max(0, rawMs + (raceState.penaltySec - raceState.bonusSec) * 1000);
-  const rankObj = summary
-    ? summary.rankObj
-    : computeChungHauRank(netMs || 999000, raceState.merit, raceState.counts, raceState.mode);
+  const netMs = summary ? summary.netMs : Math.max(0, rawMs + (raceState.penaltySec - raceState.bonusSec) * 1000);
+  const rankObj = summary ? summary.rankObj : computeChungHauRank(netMs || 999000, raceState.merit, raceState.counts, raceState.mode);
 
   document.getElementById('rank-modal-title').textContent = isFinishReport
-    ? '🏁 CHUNG HAU ST. OFFICIAL RACE REPORT & RANK'
-    : '🏆 CHUNG HAU ST. TIME RANKINGS & DRIVING RECORD';
+    ? '🏁 CHUNG HAU ST. MISSION PASSED — OFFICIAL RANK'
+    : '🏆 CHUNG HAU ST. TIME RANKINGS & STREET RECORD';
 
   const gradeBadge = document.getElementById('rank-grade-letter');
   gradeBadge.textContent = isFinishReport || raceState.elapsedMs > 2000 ? rankObj.grade : '—';
@@ -958,7 +1452,7 @@ function openRankModal(isFinishReport = false, summary = null) {
 
   document.getElementById('rank-grade-title').textContent = isFinishReport
     ? rankObj.title
-    : 'Race Whole Chung Hau St. (1.96 km) — Fast Time + Clean HK Driving = S+ Rank';
+    : 'Race Whole Chung Hau St. (1.96 km) — Obey Road Rules & KO Street Gangsters for S+ Rank';
 
   document.getElementById('rank-raw-time').textContent = formatTime(rawMs);
   const netAdj = raceState.penaltySec - raceState.bonusSec;
@@ -968,12 +1462,12 @@ function openRankModal(isFinishReport = false, summary = null) {
 
   const c = raceState.counts;
   document.getElementById('rank-breakdown').innerHTML = `
+    <div style="color:#fbbf24;">🥊 Street Gangsters KO'd (+250 / -3s): <strong>${c.gangstersKO}</strong></div>
+    <div style="color:#4ade80;">✓ Zebra Yields &amp; 4WD Bonuses: <strong>${c.zebraYields + c.skillBonuses}</strong></div>
     <div>🚶 Pedestrians Hit (-300 / +10s): <strong>${c.pedestrianHits}</strong></div>
     <div>🚲 Cyclists Hit (-250 / +8s): <strong>${c.cyclistHits}</strong></div>
     <div>🦓 Zebra Crossings Ignored (-150 / +5s): <strong>${c.zebraViolations}</strong></div>
-    <div>🧱 Rolled Onto Footpath (-80 / +2.5s): <strong>${c.footpathRollOns}</strong></div>
-    <div>📸 Speed Cameras / Crashes: <strong>${c.speedCameraFlashes + c.trafficCollisions}</strong></div>
-    <div style="color:#4ade80;">✓ Zebra Yields &amp; 4WD Skill Bonuses: <strong>${c.zebraYields + c.skillBonuses}</strong></div>
+    <div>🧱 Footpath Roll-Ons (-80 / +2.5s): <strong>${c.footpathRollOns}</strong></div>
   `;
 
   const board = loadLeaderboard();
@@ -992,10 +1486,7 @@ function openRankModal(isFinishReport = false, summary = null) {
   modalEl.classList.remove('hidden');
 }
 
-function closeRankModal() {
-  document.getElementById('rank-modal')?.classList.add('hidden');
-}
-
+function closeRankModal() { document.getElementById('rank-modal')?.classList.add('hidden'); }
 function toggleRankModal() {
   const m = document.getElementById('rank-modal');
   if (!m) return;
@@ -1011,12 +1502,11 @@ function formatTime(ms) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(tenths).padStart(2, '0')}`;
 }
 
-// === 9. GTA 6 DYNAMIC CAMERA CONTROLLER ===
-function updateGTACamera(dt, input) {
-  // Auto-recenter free-look orbit after 1.6s when driving
+// === 10. GTA 6 CINEMATIC DRIVING CAMERA ===
+function updateGTADrivingCamera(dt, input) {
   if (!isPointerDragging && performance.now() - lastOrbitInteraction > 1600 && physics.speedKmh > 3) {
     camOrbitYaw *= Math.exp(-3.4 * dt);
-    camOrbitPitch += (0.08 - camOrbitPitch) * Math.min(1, 3.0 * dt);
+    camOrbitPitch += (0.07 - camOrbitPitch) * Math.min(1, 3.0 * dt);
   }
 
   const carPos = physics.pos;
@@ -1025,13 +1515,11 @@ function updateGTACamera(dt, input) {
   const fwdX = Math.sin(camAngle);
   const fwdZ = Math.cos(camAngle);
 
-  // Dynamic FOV warp with speed & REEV Overboost!
-  const targetFov = 60 + Math.min(18, physics.speedKmh * 0.11) + (physics.isBoosting ? 5.5 : 0);
+  const targetFov = 58 + Math.min(19, physics.speedKmh * 0.12) + (physics.isBoosting ? 6.0 : 0);
   camera.fov += (targetFov - camera.fov) * Math.min(1, 6.0 * dt);
   camera.updateProjectionMatrix();
 
   if (cameraMode === 2) {
-    // Hood & Bullbar Off-Road POV (great with Street View AR Backdrop too!)
     const hoodPos = new THREE.Vector3(0, 1.56, 0.72).applyQuaternion(carModel.root.quaternion).add(carPos);
     const hoodLook = new THREE.Vector3(0, 1.38, 16.0).applyQuaternion(carModel.root.quaternion).add(carPos);
     camera.position.copy(hoodPos);
@@ -1040,7 +1528,6 @@ function updateGTACamera(dt, input) {
   }
 
   if (cameraMode === 3) {
-    // Action Front-Left 4x4 Coilover & Mud-Terrain Wheel Cam
     const wheelCamPos = new THREE.Vector3(1.52, 0.82, -0.45).applyQuaternion(carModel.root.quaternion).add(carPos);
     const wheelLook = new THREE.Vector3(0.85, 0.65, 6.5).applyQuaternion(carModel.root.quaternion).add(carPos);
     camera.position.copy(wheelCamPos);
@@ -1048,11 +1535,10 @@ function updateGTACamera(dt, input) {
     return;
   }
 
-  // GTA Chase Cam (Mode 0 = tight cinematic low chase, Mode 1 = wide touge chase)
-  const dist = cameraMode === 0 ? 6.6 : 9.4;
-  const height = (cameraMode === 0 ? 2.35 : 3.45) + Math.sin(camOrbitPitch) * 3.2;
-  // Subtle lateral swing on steering/drift so you see the boxy side profile of the glossy black iCAR V27!
-  const driftSwing = -physics.steerAngle * 1.15;
+  // Tight, low-slung GTA 6 Next-Gen Chase Framing (shows off vehicle reflection, exhaust stance & street horizon!)
+  const dist = cameraMode === 0 ? 6.1 : 8.8;
+  const height = (cameraMode === 0 ? 2.08 : 3.25) + Math.sin(camOrbitPitch) * 3.0;
+  const driftSwing = -physics.steerAngle * 1.25;
   const rightX = -Math.cos(camAngle);
   const rightZ = Math.sin(camAngle);
 
@@ -1062,16 +1548,13 @@ function updateGTACamera(dt, input) {
     carPos.z - fwdZ * dist + rightZ * driftSwing
   );
 
-  // Prevent camera clipping beneath steep Chung Hau Street uphill terrain
   const camGround = world.getGroundInfo(desiredPos.x, desiredPos.z).height;
-  if (desiredPos.y < camGround + 0.95) {
-    desiredPos.y = camGround + 0.95;
-  }
+  if (desiredPos.y < camGround + 0.92) desiredPos.y = camGround + 0.92;
 
   const desiredLook = new THREE.Vector3(
-    carPos.x + Math.sin(physics.heading) * 2.6,
-    carPos.y + 1.28,
-    carPos.z + Math.cos(physics.heading) * 2.6
+    carPos.x + Math.sin(physics.heading) * 2.9,
+    carPos.y + 1.18,
+    carPos.z + Math.cos(physics.heading) * 2.9
   );
 
   if (!camInitialized) {
@@ -1079,15 +1562,15 @@ function updateGTACamera(dt, input) {
     smoothedCamLook.copy(desiredLook);
     camInitialized = true;
   } else {
-    smoothedCamPos.lerp(desiredPos, Math.min(1, 10.5 * dt));
-    smoothedCamLook.lerp(desiredLook, Math.min(1, 14.0 * dt));
+    smoothedCamPos.lerp(desiredPos, Math.min(1, 11.0 * dt));
+    smoothedCamLook.lerp(desiredLook, Math.min(1, 15.0 * dt));
   }
 
   camera.position.copy(smoothedCamPos);
   camera.lookAt(smoothedCamLook);
 }
 
-// === 10. GTA 6 GPS RADAR MINIMAP RENDERER ===
+// === 11. GTA 6 GPS RADAR MINIMAP (With Gangster Red Blips & Parked Car Icon!) ===
 const minimapCanvas = document.getElementById('minimap-canvas');
 const mmCtx = minimapCanvas.getContext('2d');
 
@@ -1096,128 +1579,137 @@ function renderGTAMinimap() {
   const h = minimapCanvas.height;
   mmCtx.clearRect(0, 0, w, h);
 
-  // Dark translucent GTA radar background
-  mmCtx.fillStyle = 'rgba(11, 17, 29, 0.92)';
+  mmCtx.fillStyle = 'rgba(10, 14, 22, 0.92)';
   mmCtx.fillRect(0, 0, w, h);
 
-  mmCtx.save();
-  // Position player arrow slightly below center like GTA 6 radar, rotating map so player heading points UP!
-  mmCtx.translate(w * 0.5, h * 0.62);
-  // In our world: +Z is forward at heading=0, +X is Left, -X is Right.
-  // On 2D canvas with player facing UP (0, -1):
-  // World offset (dx, dz): when heading=0, ahead (+dz) -> canvas -y; left (+dx) -> canvas -x!
-  // Let's verify: world right is (-dx), which maps to canvas +x!
-  const scale = 0.42; // pixels per meter
-  mmCtx.rotate(physics.heading);
+  const refPos = playerFoot.active ? playerFoot.pos : physics.pos;
+  const refHeading = playerFoot.active ? playerFoot.yaw : physics.heading;
 
-  const px = physics.pos.x;
-  const pz = physics.pos.z;
+  mmCtx.save();
+  mmCtx.translate(w * 0.5, h * 0.64);
+  const scale = playerFoot.active ? 0.78 : 0.44; // zoom radar in automatically when on foot!
+  mmCtx.rotate(refHeading);
+
+  const px = refPos.x;
+  const pz = refPos.z;
   const toCanvasX = (wx) => -(wx - px) * scale;
   const toCanvasY = (wz) => -(wz - pz) * scale;
 
-  // Draw real Ho Man Tin building footprints
-  mmCtx.fillStyle = 'rgba(71, 85, 105, 0.55)';
+  // Buildings
+  mmCtx.fillStyle = 'rgba(56, 68, 84, 0.62)';
   for (const poly of world.buildingMinimapPolys) {
-    if (Math.abs(poly[0].x - px) > 260 || Math.abs(poly[0].z - pz) > 260) continue;
+    if (Math.abs(poly[0].x - px) > 250 || Math.abs(poly[0].z - pz) > 250) continue;
     mmCtx.beginPath();
     mmCtx.moveTo(toCanvasX(poly[0].x), toCanvasY(poly[0].z));
-    for (let i = 1; i < poly.length; i++) {
-      mmCtx.lineTo(toCanvasX(poly[i].x), toCanvasY(poly[i].z));
-    }
+    for (let i = 1; i < poly.length; i++) mmCtx.lineTo(toCanvasX(poly[i].x), toCanvasY(poly[i].z));
     mmCtx.closePath();
     mmCtx.fill();
   }
 
-  // Draw Off-Road Ho Man Tin Rocky Trail (Amber dashed/dirt line)
+  // Off-Road Trail
   mmCtx.strokeStyle = '#d97706';
   mmCtx.lineWidth = 4;
   mmCtx.beginPath();
   world.offroadSamples.forEach((s, i) => {
     const cx = toCanvasX(s.pos.x), cy = toCanvasY(s.pos.z);
-    if (i === 0) mmCtx.moveTo(cx, cy);
-    else mmCtx.lineTo(cx, cy);
+    if (i === 0) mmCtx.moveTo(cx, cy); else mmCtx.lineTo(cx, cy);
   });
   mmCtx.stroke();
 
-  // Draw Main Chung Hau Street + Fat Kwong Street Circuit
-  mmCtx.strokeStyle = '#cbd5e1';
-  mmCtx.lineWidth = 6.5;
+  // Main Chung Hau St Road
+  mmCtx.strokeStyle = '#94a3b8';
+  mmCtx.lineWidth = 7;
   mmCtx.lineJoin = 'round';
   mmCtx.beginPath();
   world.roadSamples.forEach((s, i) => {
     const cx = toCanvasX(s.pos.x), cy = toCanvasY(s.pos.z);
-    if (i === 0) mmCtx.moveTo(cx, cy);
-    else mmCtx.lineTo(cx, cy);
+    if (i === 0) mmCtx.moveTo(cx, cy); else mmCtx.lineTo(cx, cy);
   });
   mmCtx.closePath();
   mmCtx.stroke();
 
-  // Highlight active race GPS route checkpoint
+  // Active Checkpoint Blip (GTA Yellow/Green Waypoint)
   if (raceState.active) {
     const targetCp = world.checkpoints[raceState.nextCp];
-    mmCtx.fillStyle = targetCp.isChungHauFinish ? '#f59e0b' : '#22c55e';
+    mmCtx.fillStyle = '#facc15';
+    mmCtx.strokeStyle = '#000';
+    mmCtx.lineWidth = 1.5;
     mmCtx.beginPath();
-    mmCtx.arc(toCanvasX(targetCp.pos.x), toCanvasY(targetCp.pos.z), 7.0, 0, Math.PI * 2);
+    mmCtx.arc(toCanvasX(targetCp.pos.x), toCanvasY(targetCp.pos.z), 6.5, 0, Math.PI * 2);
     mmCtx.fill();
+    mmCtx.stroke();
   }
 
-  // Draw Zebra Crossings on GTA Minimap (Amber/White warning bands)
+  // Zebra Crossings
   for (const zc of world.zebraCrossings) {
     mmCtx.fillStyle = zc.pedestrianOnCrossing ? '#fbbf24' : '#e2e8f0';
     mmCtx.fillRect(toCanvasX(zc.pos.x) - 4, toCanvasY(zc.pos.z) - 2, 8, 4);
   }
 
-  // Draw Road Cyclists (Bright Lime Dots) & Pedestrians (Yellow Micro-Dots)
+  // Cyclists
   mmCtx.fillStyle = '#a3e635';
   for (const cyc of world.cyclists) {
     mmCtx.beginPath();
-    mmCtx.arc(toCanvasX(cyc.pos.x), toCanvasY(cyc.pos.z), 3.1, 0, Math.PI * 2);
+    mmCtx.arc(toCanvasX(cyc.pos.x), toCanvasY(cyc.pos.z), 2.8, 0, Math.PI * 2);
     mmCtx.fill();
   }
 
-  // Draw AI HK Traffic & Rivals
-  for (const tv of world.trafficVehicles) {
-    if (!tv.mesh.visible) continue;
-    mmCtx.fillStyle = tv.isRival ? '#38bdf8' : '#f43f5e';
+  // Street Gangsters (Pulsing Crimson Rival Dots!)
+  for (const g of world.gangsters) {
+    if (g.state !== 'active') continue;
+    mmCtx.fillStyle = '#ef4444';
+    mmCtx.strokeStyle = '#ffffff';
+    mmCtx.lineWidth = 1;
     mmCtx.beginPath();
-    mmCtx.arc(toCanvasX(tv.pos.x), toCanvasY(tv.pos.z), tv.isRival ? 4.2 : 3.0, 0, Math.PI * 2);
+    mmCtx.arc(toCanvasX(g.pos.x), toCanvasY(g.pos.z), 4.2, 0, Math.PI * 2);
     mmCtx.fill();
+    mmCtx.stroke();
+  }
+
+  // Parked iCAR V27 Cyan Blip when player is On Foot!
+  if (playerFoot.active) {
+    mmCtx.fillStyle = '#38bdf8';
+    mmCtx.strokeStyle = '#0f172a';
+    mmCtx.lineWidth = 1.5;
+    mmCtx.fillRect(toCanvasX(physics.pos.x) - 4.5, toCanvasY(physics.pos.z) - 4.5, 9, 9);
+    mmCtx.strokeRect(toCanvasX(physics.pos.x) - 4.5, toCanvasY(physics.pos.z) - 4.5, 9, 9);
   }
 
   mmCtx.restore();
 
-  // Player GTA Arrow Icon at (w*0.5, h*0.62)
+  // Player White GTA Arrow
   mmCtx.save();
-  mmCtx.translate(w * 0.5, h * 0.62);
+  mmCtx.translate(w * 0.5, h * 0.64);
   mmCtx.fillStyle = '#ffffff';
-  mmCtx.strokeStyle = '#0f172a';
+  mmCtx.strokeStyle = '#090d16';
   mmCtx.lineWidth = 2;
   mmCtx.beginPath();
-  mmCtx.moveTo(0, -9);
-  mmCtx.lineTo(7, 7);
-  mmCtx.lineTo(0, 3.5);
-  mmCtx.lineTo(-7, 7);
+  mmCtx.moveTo(0, -8);
+  mmCtx.lineTo(6.5, 6.5);
+  mmCtx.lineTo(0, 3);
+  mmCtx.lineTo(-6.5, 6.5);
   mmCtx.closePath();
   mmCtx.fill();
   mmCtx.stroke();
   mmCtx.restore();
 }
 
-// === 11. HUD DOM REFERENCES & TOASTS ===
+// === 12. HUD DOM BINDINGS ===
 const elSpeed = document.getElementById('hud-speed');
+const elSpeedUnit = document.getElementById('hud-speed-unit');
 const elGear = document.getElementById('hud-gear');
-const elBoostBar = document.getElementById('hud-boost-fill');
-const elRpmBar = document.getElementById('hud-rpm-fill');
+const elBoostBar = document.getElementById('gta-stamina-fill');
+const elHpBar = document.getElementById('gta-hp-fill');
+const elArmorBar = document.getElementById('gta-armor-fill');
 const elStreet = document.getElementById('hud-street-name');
 const elLandmark = document.getElementById('hud-landmark');
-const elElevation = document.getElementById('hud-elevation');
-const elSurface = document.getElementById('hud-surface');
 const elLap = document.getElementById('hud-lap');
 const elTimer = document.getElementById('hud-timer');
-const elBest = document.getElementById('hud-best');
 const elCpLabel = document.getElementById('hud-cp-label');
 const elMerit = document.getElementById('hud-merit');
+const elCash = document.getElementById('hud-cash');
 const elPenalty = document.getElementById('hud-penalty');
+const elWeaponIcon = document.getElementById('gta-weapon-badge');
 const elToast = document.getElementById('hud-toast');
 
 let toastTimer = null;
@@ -1226,10 +1718,14 @@ function showToast(msg) {
   elToast.textContent = msg;
   elToast.classList.add('visible');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => elToast.classList.remove('visible'), 2700);
+  toastTimer = setTimeout(() => elToast.classList.remove('visible'), 2900);
 }
 
-// Wire UI Toolbar & Teleport Buttons
+document.getElementById('btn-menu-toggle')?.addEventListener('click', () => {
+  document.getElementById('gta-menu-drawer')?.classList.toggle('hidden');
+});
+document.getElementById('btn-3d-tiles')?.addEventListener('click', () => cyclePhotorealTiles());
+document.getElementById('btn-exit-car')?.addEventListener('click', () => toggleExitEnterVehicle());
 document.getElementById('btn-race')?.addEventListener('click', () => startWholeChungHauSprint());
 document.getElementById('btn-circuit')?.addEventListener('click', () => startFullCircuitRace());
 document.getElementById('btn-freeroam')?.addEventListener('click', () => setFreeRoam());
@@ -1237,46 +1733,51 @@ document.getElementById('btn-ranks')?.addEventListener('click', () => openRankMo
 document.getElementById('btn-rank-close')?.addEventListener('click', () => closeRankModal());
 document.getElementById('btn-rank-retry')?.addEventListener('click', () => startWholeChungHauSprint());
 document.getElementById('btn-cam')?.addEventListener('click', () => {
-  cameraMode = (cameraMode + 1) % cameraModeNames.length;
-  showToast(`Camera: ${cameraModeNames[cameraMode]}`);
+  if (!playerFoot.active) {
+    cameraMode = (cameraMode + 1) % cameraModeNames.length;
+    showToast(`Camera: ${cameraModeNames[cameraMode]}`);
+  }
 });
 document.getElementById('btn-sv-mode')?.addEventListener('click', () => {
   const next = svSync.cycleViewMode();
   applySvVisualMode(next);
-  const gps = worldToGps(physics.pos.x, physics.pos.z);
-  svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(physics.heading), true);
+  const pos = playerFoot.active ? playerFoot.pos : physics.pos;
+  const gps = worldToGps(pos.x, pos.z);
+  svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(playerFoot.active ? playerFoot.yaw : physics.heading), true);
 });
 document.getElementById('btn-sv-sync')?.addEventListener('click', () => {
-  const gps = worldToGps(physics.pos.x, physics.pos.z);
-  svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(physics.heading), true);
-  showToast('Google Street View snapped to vehicle GPS!');
+  const pos = playerFoot.active ? playerFoot.pos : physics.pos;
+  const gps = worldToGps(pos.x, pos.z);
+  svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(playerFoot.active ? playerFoot.yaw : physics.heading), true);
+  showToast('Google Street View snapped to exact GPS!');
 });
-document.getElementById('btn-night')?.addEventListener('click', () => toggleNightMode());
+document.getElementById('btn-night')?.addEventListener('click', () => {
+  timePresetIdx = (timePresetIdx + 1) % timePresets.length;
+  applyTimePreset(timePresetIdx, world, carModel);
+  showToast(`Atmosphere: ${timePresets[timePresetIdx].name}`);
+});
 
-// Google Maps API Key Modal
-const modal = document.getElementById('gmap-modal');
+const gmapModal = document.getElementById('gmap-modal');
 const keyInput = document.getElementById('gmap-key-input');
 document.getElementById('btn-gmap-key')?.addEventListener('click', () => {
   keyInput.value = svSync.apiKey;
-  modal.classList.remove('hidden');
+  gmapModal.classList.remove('hidden');
 });
-document.getElementById('btn-gmap-close')?.addEventListener('click', () => {
-  modal.classList.add('hidden');
-});
+document.getElementById('btn-gmap-close')?.addEventListener('click', () => gmapModal.classList.add('hidden'));
 document.getElementById('btn-gmap-save')?.addEventListener('click', () => {
   svSync.initGoogleMapsJsApi(keyInput.value);
-  modal.classList.add('hidden');
-  const gps = worldToGps(physics.pos.x, physics.pos.z);
+  gmapModal.classList.add('hidden');
+  const pos = playerFoot.active ? playerFoot.pos : physics.pos;
+  const gps = worldToGps(pos.x, pos.z);
   svSync.syncNow(gps.lat, gps.lon, headingToCompassDeg(physics.heading), true);
-  showToast(keyInput.value.trim() ? 'Google Maps JS StreetView 60fps enabled!' : 'Using keyless Google Street View mode');
 });
 
-// Quick Chung Hau Street Landmark Teleports
 document.querySelectorAll('[data-tp]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const tVal = parseFloat(btn.dataset.tp);
     setFreeRoam();
     teleportToCurveT(tVal, -1.8);
+    document.getElementById('gta-menu-drawer')?.classList.add('hidden');
     showToast(`Teleported to ${btn.textContent}`);
   });
 });
@@ -1288,80 +1789,94 @@ function handleResize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
 }
 window.addEventListener('resize', handleResize);
 
-// Initialize Ranked Whole Chung Hau St. Sprint!
 startWholeChungHauSprint();
 handleResize();
 
-// === 12. MAIN 60FPS ANIMATION LOOP ===
+// === 13. MAIN 60FPS NEXT-GEN GAME LOOP ===
 let lastTime = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  const rawDt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
+
+  // Crisp KO Hit-Stop pause effect!
+  if (playerFoot.hitStopTimer > 0) {
+    playerFoot.hitStopTimer -= rawDt;
+    composer.render();
+    return;
+  }
+  const dt = rawDt;
+  const nowSec = now * 0.001;
 
   const input = pollControls();
   world.updateTraffic(dt, raceState.active);
-  world.updateRoadHazards(dt, now * 0.001);
-  physics.update(dt, input);
 
-  // Move directional shadow frustum with iCAR V27 so glossy shadows stay razor-sharp everywhere on Chung Hau St!
-  sunLight.position.set(physics.pos.x - 75, physics.pos.y + 125, physics.pos.z + 85);
-  sunLight.target.position.copy(physics.pos);
+  const activePlayerPos = playerFoot.active ? playerFoot.pos : physics.pos;
+  world.updateRoadHazards(dt, nowSec, activePlayerPos, playerFoot.active, onGangsterCounterPunch);
 
-  // Emit tire smoke on GTA handbrake drift or mud-terrain dust on No.12 Hill Off-Road Trail
-  const isOffroad = physics.surfaceType === 'offroad';
-  if ((physics.isDrifting || (isOffroad && physics.speedKmh > 18)) && Math.random() < 0.65) {
+  if (playerFoot.active) {
+    updateOnFootFPS(dt, input, nowSec);
+  } else {
+    physics.update(dt, input);
+    updateGTADrivingCamera(dt, input);
+  }
+
+  // Keep directional sun shadow centered around active player position!
+  sunLight.position.copy(activePlayerPos).addScaledVector(sunDirVec, 140);
+  sunLight.target.position.copy(activePlayerPos);
+
+  const isOffroad = !playerFoot.active && physics.surfaceType === 'offroad';
+  if (!playerFoot.active && (physics.isDrifting || (isOffroad && physics.speedKmh > 18)) && Math.random() < 0.65) {
     for (const rearIdx of [2, 3]) {
       const wp = new THREE.Vector3();
       carModel.wheels[rearIdx].steerHub.getWorldPosition(wp);
       emitWheelSmoke(wp.x, wp.y - 0.25, wp.z, isOffroad);
     }
   }
-  updateSmoke(dt);
+  updateParticles(dt);
 
-  const ground = world.getGroundInfo(physics.pos.x, physics.pos.z);
-  checkDrivingRulesAndPenalties(dt, ground);
-
-  updateGTACamera(dt, input);
+  const ground = world.getGroundInfo(activePlayerPos.x, activePlayerPos.z);
+  checkDrivingRulesAndPrompts(dt, ground);
   updateRaceProgress();
 
   // Live GPS & Google Maps Street View Sync
-  const gps = worldToGps(physics.pos.x, physics.pos.z);
-  const compassDeg = headingToCompassDeg(physics.heading);
+  const gps = worldToGps(activePlayerPos.x, activePlayerPos.z);
+  const compassDeg = headingToCompassDeg(playerFoot.active ? playerFoot.yaw : physics.heading);
   svSync.syncNow(gps.lat, gps.lon, compassDeg, false);
 
-  // Audio update
-  sound.update(physics.speedKmh, input.throttle, physics.isDrifting, isOffroad, physics.isBoosting);
+  sound.updateDriving(physics.speedKmh, input.throttle, physics.isDrifting, isOffroad, physics.isBoosting, playerFoot.active);
 
-  // HUD Telemetry Update
-  elSpeed.textContent = Math.round(physics.speedKmh);
-  elGear.textContent = physics.gear;
+  // Update GTA 6 HUD
+  elHpBar.style.width = `${Math.round(playerFoot.hp)}%`;
+  elArmorBar.style.width = `${Math.round(playerFoot.armor)}%`;
   elBoostBar.style.width = `${Math.round(physics.boostEnergy * 100)}%`;
-  elRpmBar.style.width = `${Math.round(physics.rpmNorm * 100)}%`;
+
+  elCash.textContent = `$${playerFoot.cash.toLocaleString()}`;
+  elMerit.textContent = `${raceState.merit} PTS`;
+  elMerit.style.color = raceState.merit >= 800 ? '#4ade80' : (raceState.merit >= 500 ? '#fbbf24' : '#f87171');
+  const netAdj = raceState.penaltySec - raceState.bonusSec;
+  elPenalty.textContent = `${netAdj >= 0 ? '+' : ''}${netAdj.toFixed(1)}s`;
+  elPenalty.style.color = netAdj <= 0 ? '#38bdf8' : '#fb7185';
+
   elStreet.textContent = ground.roadName;
   elLandmark.textContent = world.getNearestLandmarkName(ground.nearestSample.t);
-  const realAltMeters = Math.round(35 + physics.pos.y / 0.92);
-  const gradePct = Math.round(physics.roadGrade * 100);
-  elElevation.textContent = `ALT ${realAltMeters}m · GRADE ${gradePct >= 0 ? '+' : ''}${gradePct}%`;
 
-  const isFootpath = ground.surface === 'footpath';
-  elSurface.textContent = isFootpath
-    ? '⚠️ ON FOOTPATH (-PTS!)'
-    : (isOffroad ? '4WD MUD-TERRAIN · OFF-ROAD' : (physics.isDrifting ? 'AWD DRIFT SLIP' : '4WD ASPHALT GRIP'));
-  elSurface.dataset.state = isFootpath ? 'drift' : (isOffroad ? 'offroad' : (physics.isDrifting ? 'drift' : 'normal'));
-
-  if (elMerit) {
-    elMerit.textContent = `${raceState.merit} PTS`;
-    elMerit.style.color = raceState.merit >= 800 ? '#4ade80' : (raceState.merit >= 500 ? '#fbbf24' : '#f87171');
-  }
-  if (elPenalty) {
-    const netAdj = raceState.penaltySec - raceState.bonusSec;
-    elPenalty.textContent = `${netAdj >= 0 ? '+' : ''}${netAdj.toFixed(1)}s PEN`;
-    elPenalty.style.color = netAdj <= 0 ? '#38bdf8' : '#fb7185';
+  if (playerFoot.active) {
+    elWeaponIcon.textContent = '🥊 FISTS [P] · ON FOOT [Q]';
+    elSpeed.textContent = `${raceState.counts.gangstersKO}`;
+    elSpeedUnit.textContent = 'GANG KO';
+    elGear.textContent = 'FPS';
+  } else {
+    elWeaponIcon.textContent = '🚙 iCAR V27 4WD · EXIT [Q]';
+    elSpeed.textContent = Math.round(physics.speedKmh);
+    elSpeedUnit.textContent = 'KM/H';
+    elGear.textContent = physics.gear;
   }
 
   if (raceState.active) {
@@ -1369,17 +1884,31 @@ function animate(now) {
       ? `STAGE ${Math.min(6, raceState.nextCp)}/6`
       : `LAP ${raceState.lap}/${raceState.totalLaps}`;
     elTimer.textContent = formatTime(raceState.elapsedMs);
-    elBest.textContent = raceState.bestNetMs ? `BEST ${formatTime(raceState.bestNetMs)}` : 'RANK TARGET ≤01:18 (S+)';
     elCpLabel.textContent = world.checkpoints[raceState.nextCp].label;
   } else {
     elLap.textContent = 'FREE ROAM';
-    elTimer.textContent = '455 HP REEV';
-    elBest.textContent = 'iCAR V27 4WD';
-    elCpLabel.textContent = 'Explore Chung Hau St — Watch Zebra Crossings, Cyclists & Footpaths!';
+    elTimer.textContent = 'HO MAN TIN';
+    elCpLabel.textContent = 'Chung Hau St · Press [Q] near Red Turf Rings to Brawl Gangsters!';
+  }
+
+  // Update Google Photorealistic 3D Tiles height-calibration & streaming if active
+  if (photorealTiles && tilesMode !== 'off') {
+    photorealTiles.setNight(timePresetIdx === 1);
+    const probes = [
+      { x: activePlayerPos.x, z: activePlayerPos.z, groundY: ground.height },
+      { x: activePlayerPos.x + 8, z: activePlayerPos.z, groundY: world.getGroundInfo(activePlayerPos.x + 8, activePlayerPos.z).height },
+      { x: activePlayerPos.x - 8, z: activePlayerPos.z, groundY: world.getGroundInfo(activePlayerPos.x - 8, activePlayerPos.z).height }
+    ];
+    photorealTiles.update(dt, probes, tilesMode === 'hybrid' ? 0.22 : 0.04);
   }
 
   renderGTAMinimap();
-  renderer.render(scene, camera);
+
+  if (svSync.viewMode === 'ar_backdrop') {
+    renderer.render(scene, camera);
+  } else {
+    composer.render();
+  }
 }
 
 requestAnimationFrame(animate);
