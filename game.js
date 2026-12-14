@@ -12,7 +12,6 @@ import { GTAOffroadVehiclePhysics } from './physics.js';
 import { buildChungHauWorld, worldToGps, headingToCompassDeg } from './world_chunghau.js';
 import { GoogleStreetViewSync } from './streetview_sync.js';
 import { ORIGIN_GPS } from './chunghau_data.js';
-import { PhotorealTiles } from './photoreal_tiles.js';
 
 // === 1. SYNTHESIZED WEB AUDIO (REEV Dual-Motor + Tire Screech + Fist Punch Whoosh & KO Impact!) ===
 class GameAudioEngine {
@@ -240,7 +239,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 1600);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.15, 6000);
 scene.add(camera); // camera added to scene so First-Person 3D Arms render cleanly as children of camera!
 
 // Post-Processing Composer (ACES + HDR UnrealBloom for Headlights, Taillights & HK Neon Signs!)
@@ -259,7 +258,8 @@ composer.addPass(new OutputPass());
 
 // Physical Atmospheric Sky (Default: GTA 6 Golden-Hour Kowloon Sunset!)
 const sky = new Sky();
-sky.scale.setScalar(4500);
+sky.scale.setScalar(3200);
+sky.frustumCulled = false;
 scene.add(sky);
 
 const hemiLight = new THREE.HemisphereLight(0xffd6a5, 0x2b3340, 0.95);
@@ -358,38 +358,44 @@ function applyTimePreset(idx, worldRef = null, carRef = null) {
 
   if (svSync?.viewMode !== 'ar_backdrop') {
     sky.visible = true;
+    scene.background = new THREE.Color(p.fogColor);
+    renderer.setClearColor(p.fogColor, 1);
     scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
   }
 
   // Generate Real Physical Atmospheric + Neon City Reflection Cubemap!
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  const envSky = new Sky();
-  envSky.scale.setScalar(500);
-  envSky.material.uniforms['turbidity'].value = p.turbidity;
-  envSky.material.uniforms['rayleigh'].value = p.rayleigh;
-  envSky.material.uniforms['mieCoefficient'].value = 0.006;
-  envSky.material.uniforms['mieDirectionalG'].value = 0.82;
-  envSky.material.uniforms['sunPosition'].value.copy(sunDirVec);
-  envScene.add(envSky);
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    const envSky = new Sky();
+    envSky.scale.setScalar(500);
+    envSky.material.uniforms['turbidity'].value = p.turbidity;
+    envSky.material.uniforms['rayleigh'].value = p.rayleigh;
+    envSky.material.uniforms['mieCoefficient'].value = 0.006;
+    envSky.material.uniforms['mieDirectionalG'].value = 0.82;
+    envSky.material.uniforms['sunPosition'].value.copy(sunDirVec);
+    envScene.add(envSky);
 
-  // Add glowing neon city horizon strips so glossy black clearcoat catches vibrant Kowloon reflections!
-  const stripColors = [0xff2a85, 0x00f0ff, 0xffaa33, 0xffffff, 0x38bdf8];
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    const neonCard = new THREE.Mesh(
-      new THREE.PlaneGeometry(10, 20),
-      new THREE.MeshBasicMaterial({ color: stripColors[i % stripColors.length], side: THREE.DoubleSide })
-    );
-    neonCard.position.set(Math.cos(ang) * 60, 12, Math.sin(ang) * 60);
-    neonCard.lookAt(0, 10, 0);
-    envScene.add(neonCard);
+    // Add glowing neon city horizon strips so glossy black clearcoat catches vibrant Kowloon reflections!
+    const stripColors = [0xff2a85, 0x00f0ff, 0xffaa33, 0xffffff, 0x38bdf8];
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const neonCard = new THREE.Mesh(
+        new THREE.PlaneGeometry(10, 20),
+        new THREE.MeshBasicMaterial({ color: stripColors[i % stripColors.length], side: THREE.DoubleSide })
+      );
+      neonCard.position.set(Math.cos(ang) * 60, 12, Math.sin(ang) * 60);
+      neonCard.lookAt(0, 10, 0);
+      envScene.add(neonCard);
+    }
+
+    if (envTexture) envTexture.dispose();
+    envTexture = pmrem.fromScene(envScene, 0.015).texture;
+    pmrem.dispose();
+    scene.environment = envTexture;
+  } catch (envErr) {
+    console.warn('PMREM reflection map skipped:', envErr);
   }
-
-  if (envTexture) envTexture.dispose();
-  envTexture = pmrem.fromScene(envScene, 0.015).texture;
-  pmrem.dispose();
-  scene.environment = envTexture;
 
   if (carRef) carRef.updateEnvMap(envTexture);
   if (worldRef) worldRef.updateEnvMap(envTexture);
@@ -469,7 +475,7 @@ const fpsArms = buildFirstPersonFists();
 let photorealTiles = null;
 let tilesMode = 'off'; // 'off' | 'hybrid' | 'photoreal'
 
-function cyclePhotorealTiles() {
+async function cyclePhotorealTiles() {
   if (!svSync.apiKey) {
     document.getElementById('gmap-modal')?.classList.remove('hidden');
     showToast('Enter a Google Maps API Key (with Map Tiles API enabled) to stream 3D Tiles!');
@@ -479,16 +485,24 @@ function cyclePhotorealTiles() {
   tilesMode = order[(order.indexOf(tilesMode) + 1) % order.length];
 
   if (tilesMode !== 'off' && !photorealTiles) {
-    photorealTiles = new PhotorealTiles({
-      scene,
-      camera,
-      renderer,
-      apiKey: svSync.apiKey,
-      originGps: ORIGIN_GPS,
-      baseElevation: 35.0,
-      attributionEl: document.getElementById('tiles-attribution'),
-      onError: (msg) => showToast(msg)
-    });
+    try {
+      const { PhotorealTiles } = await import('./photoreal_tiles.js');
+      photorealTiles = new PhotorealTiles({
+        scene,
+        camera,
+        renderer,
+        apiKey: svSync.apiKey,
+        originGps: ORIGIN_GPS,
+        baseElevation: 35.0,
+        attributionEl: document.getElementById('tiles-attribution'),
+        onError: (msg) => showToast(msg)
+      });
+    } catch (err) {
+      console.error('3D Tiles load failed:', err);
+      tilesMode = 'off';
+      showToast('Failed to load 3D Tiles renderer module.');
+      return;
+    }
   }
   if (photorealTiles) {
     photorealTiles.setVisible(tilesMode !== 'off');
@@ -857,6 +871,8 @@ function applySvVisualMode(mode) {
     world.worldGroup.visible = true;
     sky.visible = true;
     const p = timePresets[timePresetIdx];
+    scene.background = new THREE.Color(p.fogColor);
+    renderer.setClearColor(p.fogColor, 1);
     scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
   }
   handleResize();
@@ -1799,6 +1815,22 @@ handleResize();
 
 // === 13. MAIN 60FPS NEXT-GEN GAME LOOP ===
 let lastTime = performance.now();
+let useComposer = true;
+
+function renderSceneFrame() {
+  sky.position.copy(camera.position);
+  if (svSync.viewMode === 'ar_backdrop' || !useComposer) {
+    renderer.render(scene, camera);
+    return;
+  }
+  try {
+    composer.render();
+  } catch (err) {
+    console.warn('Composer fallback to direct WebGLRenderer:', err);
+    useComposer = false;
+    renderer.render(scene, camera);
+  }
+}
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -1808,7 +1840,7 @@ function animate(now) {
   // Crisp KO Hit-Stop pause effect!
   if (playerFoot.hitStopTimer > 0) {
     playerFoot.hitStopTimer -= rawDt;
-    composer.render();
+    renderSceneFrame();
     return;
   }
   const dt = rawDt;
@@ -1903,12 +1935,7 @@ function animate(now) {
   }
 
   renderGTAMinimap();
-
-  if (svSync.viewMode === 'ar_backdrop') {
-    renderer.render(scene, camera);
-  } else {
-    composer.render();
-  }
+  renderSceneFrame();
 }
 
 requestAnimationFrame(animate);
